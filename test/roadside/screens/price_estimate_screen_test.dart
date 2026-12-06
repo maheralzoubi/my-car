@@ -9,6 +9,7 @@ import 'package:mycar/modules/roadside/presentation/bloc/roadside_event.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_state.dart';
 import 'package:mycar/modules/roadside/presentation/pages/price_estimate_screen.dart';
 import 'package:mycar/modules/roadside/presentation/pages/searching_driver_screen.dart';
+import 'package:mycar/modules/roadside/presentation/widgets/roadside_ui.dart';
 
 import 'roadside_screen_harness.dart';
 
@@ -45,11 +46,13 @@ void main() {
       expect(find.text('Service Details'), findsOneWidget);
       expect(find.text(ServiceType.batteryJump.label), findsOneWidget);
       expect(find.text('Olaya St, Riyadh'), findsOneWidget);
-      // Backend price 80 = base 65 + distance 15; total adds the $5 fee.
-      expect(find.text('\$65'), findsOneWidget);
-      expect(find.text('\$15'), findsOneWidget);
-      expect(find.text('\$85'), findsOneWidget);
-      expect(find.text('Request Service — \$85'), findsOneWidget);
+      // Backend price 80 = base 65 + distance 15; the quote is the whole
+      // amount due (no fee on top — the driver collects the quote).
+      expect(find.text(roadsideMoney(65)), findsOneWidget);
+      expect(find.text(roadsideMoney(15)), findsOneWidget);
+      expect(find.text(roadsideMoney(80)), findsOneWidget);
+      expect(find.text('Request Service — ${roadsideMoney(80)}'),
+          findsOneWidget);
       expect(find.text('No photos added — tap Add to take one'), findsOneWidget);
     });
 
@@ -61,7 +64,7 @@ void main() {
       expect(title, findsOneWidget);
       expect(directionAt(tester, title), TextDirection.rtl);
       expect(find.text('الدفع نقداً عند اكتمال الخدمة'), findsOneWidget);
-      expect(find.text('طلب الخدمة — \$85'), findsOneWidget);
+      expect(find.text('طلب الخدمة — ${roadsideMoney(80)}'), findsOneWidget);
       // The location icon leads its card, so in RTL it is on the right.
       expect(tester.getCenter(find.byIcon(Icons.location_on_rounded)).dx,
           greaterThan(tester.getCenter(find.text('موقعك')).dx));

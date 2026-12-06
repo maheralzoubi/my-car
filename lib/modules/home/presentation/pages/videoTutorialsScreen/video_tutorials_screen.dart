@@ -4,6 +4,82 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
+
+/// Thumbnail of a sample tutorial: a gradient in the tutorial's tone with a
+/// play mark (the presentation's video list). Shared with the player.
+class TutorialThumb extends StatelessWidget {
+  const TutorialThumb({
+    super.key,
+    required this.tone,
+    this.duration,
+    this.width = 104,
+    this.iconSize = 24,
+  });
+
+  final KitTone tone;
+  final String? duration;
+  final double width;
+  final double iconSize;
+
+  /// Duration badge over the picture (video overlay convention).
+  static const Color scrim = Color(0x99000000); // black 60%
+
+  static LinearGradient gradientFor(KitTone tone) => LinearGradient(
+    begin: AlignmentDirectional.topStart,
+    end: AlignmentDirectional.bottomEnd,
+    colors: [
+      Color.lerp(tone.solid, Colors.black, 0.68)!,
+      Color.lerp(tone.solid, Colors.black, 0.18)!,
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: Container(
+        width: width.r,
+        height: width.r * 0.64,
+        decoration: BoxDecoration(
+          gradient: gradientFor(tone),
+          borderRadius: BorderRadius.circular(12.r),
+        ),
+        child: Stack(
+          children: [
+            Center(
+              child: Icon(
+                Icons.play_circle_outline_rounded,
+                color: AppColors.white,
+                size: iconSize.r,
+              ),
+            ),
+            if (duration != null)
+              PositionedDirectional(
+                bottom: 4.r,
+                end: 4.r,
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 5.w, vertical: 1.h),
+                  decoration: BoxDecoration(
+                    color: scrim,
+                    borderRadius: BorderRadius.circular(5.r),
+                  ),
+                  child: Text(
+                    duration!,
+                    maxLines: 1,
+                    style: AppTextStyles.caption.copyWith(
+                      fontSize: 10.sp,
+                      color: AppColors.white,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class VideoTutorialsScreen extends StatefulWidget {
   const VideoTutorialsScreen({super.key});
@@ -18,13 +94,13 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
 
-  static const Color _successGreen = Color(0xFF00E676);
-  static const Color _ratingYellow = Color(0xFFFFD600);
+  /// Header bookmark toggle: only saved tutorials.
+  bool _savedOnly = false;
 
   /// Built-in SAMPLE catalogue: there is no tutorial backend (no endpoint
   /// lists or serves videos), so these entries are placeholders and the
   /// screen labels them as such. Titles/costs are localization keys; the
-  /// view/rating figures are illustrative only.
+  /// view/rating figures are illustrative only. `tone` colors the thumbnail.
   late List<Map<String, dynamic>> _tutorials;
 
   @override
@@ -45,7 +121,7 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         'difficulty': 'Intermediate',
         'views': '125K',
         'rating': 4.8,
-        'thumbnail': '🔧',
+        'tone': KitTone.cyan,
         'costKey': 'cost_low',
         'bookmarked': false,
       },
@@ -57,7 +133,7 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         'difficulty': 'Advanced',
         'views': '89K',
         'rating': 4.9,
-        'thumbnail': '⚡',
+        'tone': KitTone.orange,
         'costKey': 'cost_medium',
         'bookmarked': true,
       },
@@ -69,7 +145,7 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         'difficulty': 'Beginner',
         'views': '250K',
         'rating': 4.7,
-        'thumbnail': '💡',
+        'tone': KitTone.warn,
         'costKey': 'cost_free',
         'bookmarked': false,
       },
@@ -81,7 +157,7 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         'difficulty': 'Intermediate',
         'views': '67K',
         'rating': 4.6,
-        'thumbnail': '🛞',
+        'tone': KitTone.crit,
         'costKey': 'cost_medium',
         'bookmarked': false,
       },
@@ -93,7 +169,7 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         'difficulty': 'Beginner',
         'views': '180K',
         'rating': 4.9,
-        'thumbnail': '🌊',
+        'tone': KitTone.ok,
         'costKey': 'cost_low',
         'bookmarked': true,
       },
@@ -105,133 +181,176 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
   List<Map<String, dynamic>> get filteredTutorials {
     final query = _query.trim().toLowerCase();
     return _tutorials.where((tutorial) {
-      final matchesFilter = selectedFilter == 'All' ||
+      final matchesFilter =
+          selectedFilter == 'All' ||
           tutorial['code'].toString().contains(selectedFilter);
-      final matchesDifficulty = selectedDifficulty == 'All' ||
+      final matchesDifficulty =
+          selectedDifficulty == 'All' ||
           tutorial['difficulty'] == selectedDifficulty;
-      final matchesQuery = query.isEmpty ||
+      final matchesQuery =
+          query.isEmpty ||
           _title(tutorial).toLowerCase().contains(query) ||
           tutorial['code'].toString().toLowerCase().contains(query);
-      return matchesFilter && matchesDifficulty && matchesQuery;
+      final matchesSaved =
+          !_savedOnly || (tutorial['bookmarked'] as bool? ?? false);
+      return matchesFilter && matchesDifficulty && matchesQuery && matchesSaved;
     }).toList();
   }
 
   /// Route arguments for the player: the entry with its display strings
   /// resolved for the current locale.
   Map<String, dynamic> _playerArgs(Map<String, dynamic> t) => {
-        ...t,
-        'title': _title(t),
-        if (t['code'] == 'General') 'code': context.tr('tutorial_filter_general'),
-        'instructor': context.tr('tutorial_sample_author'),
-        'uploadedBy': context.tr('tutorial_sample_badge'),
-        'cost': context.tr(t['costKey'] as String),
-        'duration': _durationLabel(t['duration'] as String?),
-      };
+    ...t,
+    'title': _title(t),
+    if (t['code'] == 'General') 'code': context.tr('tutorial_filter_general'),
+    'instructor': context.tr('tutorial_sample_author'),
+    'uploadedBy': context.tr('tutorial_sample_badge'),
+    'cost': context.tr(t['costKey'] as String),
+    'duration': _durationLabel(t['duration'] as String?),
+  };
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              AppColors.backgroundDark,
-              AppColors.backgroundDarkBlue,
-            ],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildHeader(),
               _buildSearchBar(),
               _buildFilterChips(),
               _buildSampleNotice(),
-              Expanded(
-                child: _buildTutorialsList(),
-              ),
+              Expanded(child: _buildTutorialsList()),
             ],
           ),
         ),
       ),
-      floatingActionButton: _buildUploadButton(),
     );
   }
 
   Widget _buildHeader() {
     return Padding(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsetsDirectional.fromSTEB(4.w, 8.h, 12.w, 4.h),
       child: Row(
         children: [
           IconButton(
+            tooltip: context.tr('back'),
             icon: Icon(Icons.arrow_back, color: AppColors.accentCyan, size: 24.r),
             onPressed: () => Navigator.pop(context),
           ),
-          Text(
-            context.tr('video_tutorials'),
-            style: TextStyle(
-              fontSize: 24.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
+          Expanded(child: KitHeader(context.tr('video_tutorials'))),
+          IconButton(
+            tooltip: context.tr(
+              _savedOnly ? 'tutorial_show_all' : 'tutorial_saved_only',
+            ),
+            isSelected: _savedOnly,
+            onPressed: () => setState(() => _savedOnly = !_savedOnly),
+            icon: Icon(
+              _savedOnly ? Icons.bookmarks : Icons.bookmarks_outlined,
+              color: _savedOnly ? AppColors.accentCyan : AppColors.textSecondary,
+              size: 22.r,
             ),
           ),
-          const Spacer(),
-          IconButton(
-            icon: Icon(Icons.bookmarks, color: AppColors.accentCyan, size: 24.r),
-            onPressed: () {},
-          ),
+          _buildUploadChip(),
         ],
       ),
     );
   }
 
-  Widget _buildSearchBar() {
-    return Container(
-      margin: EdgeInsets.symmetric(horizontal: 20.w, vertical: 10.h),
-      padding: EdgeInsets.symmetric(horizontal: 20.w),
-      decoration: BoxDecoration(
-        color: AppColors.white.withValues(alpha: 0.05),
-        border: Border.all(
-          color: AppColors.accentCyan.withValues(alpha: 0.3),
-        ),
-        borderRadius: BorderRadius.circular(15.r),
-      ),
-      child: TextField(
-        controller: _searchController,
-        onChanged: (v) => setState(() => _query = v),
-        style: const TextStyle(color: AppColors.textLight),
-        decoration: InputDecoration(
-          hintText: context.tr('search_tutorials'),
-          hintStyle: TextStyle(
-            color: AppColors.textLight.withValues(alpha: 0.5),
+  /// The presentation's "رفع" chip, with a 44 px touch target.
+  Widget _buildUploadChip() {
+    return Semantics(
+      button: true,
+      label: context.tr('upload_tutorial'),
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => Navigator.pushNamed(context, AppRoutes.uploadVideo),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(
+            widthFactor: 1,
+            child: KitChip(
+              context.tr('upload'),
+              tone: KitTone.cyan,
+              icon: Icons.file_upload_outlined,
+            ),
           ),
-          border: InputBorder.none,
-          icon: const Icon(Icons.search, color: AppColors.accentCyan),
         ),
       ),
     );
   }
 
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 6.h),
+      child: TextField(
+        controller: _searchController,
+        onChanged: (v) => setState(() => _query = v),
+        style: AppTextStyles.body,
+        cursorColor: AppColors.accentCyan,
+        decoration: InputDecoration(
+          hintText: context.tr('search_tutorials'),
+          hintStyle: AppTextStyles.body.copyWith(color: AppColors.textMuted),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            color: AppColors.textSecondary,
+            size: 20.r,
+          ),
+          suffixIcon: _query.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: context.tr('cancel'),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    color: AppColors.textSecondary,
+                    size: 18.r,
+                  ),
+                  onPressed: () => setState(() {
+                    _searchController.clear();
+                    _query = '';
+                  }),
+                ),
+          filled: true,
+          fillColor: KitColors.card,
+          isDense: true,
+          contentPadding: EdgeInsets.symmetric(vertical: 12.h),
+          border: _searchBorder(KitColors.line),
+          enabledBorder: _searchBorder(KitColors.line),
+          focusedBorder: _searchBorder(
+            AppColors.accentCyan.withValues(alpha: 0.6),
+          ),
+        ),
+      ),
+    );
+  }
+
+  OutlineInputBorder _searchBorder(Color color) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14.r),
+    borderSide: BorderSide(color: color),
+  );
+
   Widget _buildSampleNotice() {
     return Padding(
-      padding: EdgeInsets.fromLTRB(20.w, 4.h, 20.w, 0),
+      padding: EdgeInsets.fromLTRB(16.w, 2.h, 16.w, 0),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Icons.info_outline,
-            size: 16.r,
-            color: AppColors.accentOrange,
+          Padding(
+            padding: EdgeInsets.only(top: 1.h),
+            child: Icon(
+              Icons.info_outline_rounded,
+              size: 16.r,
+              color: KitTone.warn.color,
+            ),
           ),
           SizedBox(width: 8.w),
           Expanded(
             child: Text(
               context.tr('tutorial_sample_notice'),
-              style: TextStyle(
-                fontSize: 12.sp,
-                color: AppColors.textLight.withValues(alpha: 0.7),
-              ),
+              style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
             ),
           ),
         ],
@@ -240,83 +359,81 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
   }
 
   Widget _buildFilterChips() {
+    Widget row(List<Widget> chips) => SizedBox(
+      height: 44.h,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: 16.w),
+        children: chips,
+      ),
+    );
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          height: 50.h,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 5.h),
-            children: [
-              _buildFilterChip(context.tr('all'), selectedFilter == 'All', () {
-                setState(() => selectedFilter = 'All');
-              }),
-              _buildFilterChip('P0420', selectedFilter == 'P0420', () {
-                setState(() => selectedFilter = 'P0420');
-              }),
-              _buildFilterChip('P0301', selectedFilter == 'P0301', () {
-                setState(() => selectedFilter = 'P0301');
-              }),
-              _buildFilterChip(context.tr('tutorial_filter_general'), selectedFilter == 'General', () {
-                setState(() => selectedFilter = 'General');
-              }),
-            ],
+        row([
+          _buildFilterChip(context.tr('all'), selectedFilter == 'All', () {
+            setState(() => selectedFilter = 'All');
+          }),
+          _buildFilterChip('P0420', selectedFilter == 'P0420', () {
+            setState(() => selectedFilter = 'P0420');
+          }),
+          _buildFilterChip('P0301', selectedFilter == 'P0301', () {
+            setState(() => selectedFilter = 'P0301');
+          }),
+          _buildFilterChip(
+            context.tr('tutorial_filter_general'),
+            selectedFilter == 'General',
+            () => setState(() => selectedFilter = 'General'),
           ),
-        ),
-        SizedBox(
-          height: 50.h,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 5.h),
-            children: [
-              _buildFilterChip(context.tr('all_levels'), selectedDifficulty == 'All', () {
-                setState(() => selectedDifficulty = 'All');
-              }),
-              _buildFilterChip(_difficultyLabel('Beginner'), selectedDifficulty == 'Beginner', () {
-                setState(() => selectedDifficulty = 'Beginner');
-              }),
-              _buildFilterChip(
-                _difficultyLabel('Intermediate'),
-                selectedDifficulty == 'Intermediate',
-                () => setState(() => selectedDifficulty = 'Intermediate'),
-              ),
-              _buildFilterChip(_difficultyLabel('Advanced'), selectedDifficulty == 'Advanced', () {
-                setState(() => selectedDifficulty = 'Advanced');
-              }),
-            ],
+        ]),
+        row([
+          _buildFilterChip(
+            context.tr('all_levels'),
+            selectedDifficulty == 'All',
+            () => setState(() => selectedDifficulty = 'All'),
           ),
-        ),
+          for (final level in const ['Beginner', 'Intermediate', 'Advanced'])
+            _buildFilterChip(
+              _difficultyLabel(level),
+              selectedDifficulty == level,
+              () => setState(() => selectedDifficulty = level),
+            ),
+        ]),
       ],
     );
   }
 
+  /// Selectable chip: soft cyan when selected, neutral grey otherwise.
   Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: EdgeInsetsDirectional.only(end: 10.w),
-        padding: EdgeInsets.symmetric(horizontal: 20.w),
-        decoration: BoxDecoration(
-          gradient: isSelected
-              ? const LinearGradient(
-                  colors: [AppColors.accentCyan, AppColors.accentOrange],
-                )
-              : null,
-          color: isSelected ? null : AppColors.white.withValues(alpha: 0.05),
-          border: Border.all(
-            color: isSelected
-                ? AppColors.transparent
-                : AppColors.accentCyan.withValues(alpha: 0.2),
-          ),
-          borderRadius: BorderRadius.circular(25.r),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 14.sp,
-              fontWeight: FontWeight.w600,
-              color: isSelected ? AppColors.white : AppColors.textLight,
+    final tone = isSelected ? KitTone.cyan : KitTone.neutral;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(end: 8.w),
+      child: Center(
+        child: Semantics(
+          button: true,
+          selected: isSelected,
+          child: Material(
+            color: tone.soft,
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: isSelected
+                    ? AppColors.accentCyan.withValues(alpha: 0.45)
+                    : AppColors.transparent,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 7.h),
+                child: Text(
+                  label,
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: isSelected ? tone.color : AppColors.textLight,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -329,29 +446,38 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
 
     if (filtered.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.video_library_outlined,
-              size: 80.r,
-              color: AppColors.accentCyan.withValues(alpha: 0.3),
-            ),
-            SizedBox(height: 20.h),
-            Text(
-              context.tr('no_tutorials_found'),
-              style: TextStyle(
-                fontSize: 18.sp,
-                color: AppColors.textLight,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(24.r),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72.r,
+                height: 72.r,
+                decoration: BoxDecoration(
+                  color: KitTone.cyan.soft,
+                  borderRadius: BorderRadius.circular(22.r),
+                ),
+                child: Icon(
+                  Icons.video_library_outlined,
+                  size: 36.r,
+                  color: AppColors.accentCyan,
+                ),
               ),
-            ),
-          ],
+              SizedBox(height: 14.h),
+              Text(
+                context.tr('no_tutorials_found'),
+                textAlign: TextAlign.center,
+                style: AppTextStyles.title,
+              ),
+            ],
+          ),
         ),
       );
     }
 
     return ListView.builder(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 24.h),
       itemCount: filtered.length,
       itemBuilder: (context, index) {
         return _buildTutorialCard(filtered[index], index);
@@ -361,6 +487,8 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
 
   Widget _buildTutorialCard(Map<String, dynamic> tutorial, int index) {
     final difficulty = tutorial['difficulty'] as String? ?? '';
+    final bookmarked = tutorial['bookmarked'] as bool? ?? false;
+    final tone = tutorial['tone'] as KitTone? ?? KitTone.cyan;
 
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0.0, end: 1.0),
@@ -369,225 +497,139 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         return Opacity(
           opacity: value,
           child: Transform.translate(
-            offset: Offset(50 * (1 - value), 0),
+            offset: Offset(0, 16 * (1 - value)),
             child: child,
           ),
         );
       },
-      child: GestureDetector(
-        onTap: () {
-          Navigator.pushNamed(
-            context,
-            AppRoutes.videoPlayer,
-            arguments: _playerArgs(tutorial),
-          );
-        },
-        child: Container(
-          margin: EdgeInsets.only(bottom: 15.h),
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.03),
-            border: Border.all(
-              color: AppColors.accentCyan.withValues(alpha: 0.2),
-            ),
-            borderRadius: BorderRadius.circular(20.r),
-          ),
-          child: Column(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: 10.h),
+        child: KitCard(
+          padding: EdgeInsetsDirectional.fromSTEB(10.r, 10.r, 4.r, 10.r),
+          onTap: () {
+            Navigator.pushNamed(
+              context,
+              AppRoutes.videoPlayer,
+              arguments: _playerArgs(tutorial),
+            );
+          },
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Stack(
-                children: [
-                  Container(
-                    height: 180.h,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          AppColors.accentCyan.withValues(alpha: 0.2),
-                          AppColors.accentOrange.withValues(alpha: 0.1),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.only(
-                        topLeft: Radius.circular(20.r),
-                        topRight: Radius.circular(20.r),
-                      ),
-                    ),
-                    child: Center(
-                      child: Text(
-                        tutorial['thumbnail'] as String? ?? '🎬',
-                        style: TextStyle(fontSize: 60.sp),
-                      ),
-                    ),
-                  ),
-                  PositionedDirectional(
-                    bottom: 10,
-                    end: 10,
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 10.w,
-                        vertical: 5.h,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(8.r),
-                      ),
-                      child: Text(
-                        _durationLabel(tutorial['duration'] as String?),
-                        style: TextStyle(
-                          fontSize: 12.sp,
-                          color: AppColors.white,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                  PositionedDirectional(
-                    top: 10,
-                    end: 10,
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          tutorial['bookmarked'] =
-                              !(tutorial['bookmarked'] as bool? ?? false);
-                        });
-                      },
-                      child: Container(
-                        padding: EdgeInsets.all(8.r),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.7),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          (tutorial['bookmarked'] as bool? ?? false)
-                              ? Icons.bookmark
-                              : Icons.bookmark_border,
-                          color: (tutorial['bookmarked'] as bool? ?? false)
-                              ? _ratingYellow
-                              : AppColors.white,
-                          size: 20.r,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              TutorialThumb(
+                tone: tone,
+                duration: _durationLabel(tutorial['duration'] as String?),
               ),
-              Padding(
-                padding: EdgeInsets.all(15.r),
+              SizedBox(width: 10.w),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 8.w,
-                            vertical: 4.h,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.accentCyan.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(8.r),
-                          ),
-                          child: Text(
-                            tutorial['code'] == 'General'
-                                ? context.tr('tutorial_filter_general')
-                                : tutorial['code'] as String? ?? '—',
-                            style: TextStyle(
-                              fontSize: 11.sp,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.accentCyan,
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 8.w),
-                        Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 8.w,
-                            vertical: 4.h,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _getDifficultyColor(difficulty)
-                                .withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(8.r),
-                          ),
-                          child: Text(
-                            _difficultyLabel(difficulty),
-                            style: TextStyle(
-                              fontSize: 11.sp,
-                              fontWeight: FontWeight.w600,
-                              color: _getDifficultyColor(difficulty),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 10.h),
                     Text(
                       _title(tutorial),
-                      style: TextStyle(
-                        fontSize: 16.sp,
+                      style: AppTextStyles.body.copyWith(
+                        fontSize: 14.sp,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.textLight,
+                        height: 1.35,
                       ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    SizedBox(height: 8.h),
-                    Text(
-                      context.tr('tutorial_by').replaceAll(
-                          '{name}', context.tr('tutorial_sample_author')),
-                      style: TextStyle(
-                        fontSize: 13.sp,
-                        color: AppColors.textLight.withValues(alpha: 0.7),
-                      ),
-                    ),
-                    SizedBox(height: 10.h),
-                    Row(
+                    SizedBox(height: 6.h),
+                    Wrap(
+                      spacing: 6.w,
+                      runSpacing: 4.h,
                       children: [
-                        Icon(
-                          Icons.star,
-                          color: _ratingYellow,
-                          size: 16.r,
+                        KitChip(
+                          tutorial['code'] == 'General'
+                              ? context.tr('tutorial_filter_general')
+                              : tutorial['code'] as String? ?? '—',
+                          tone: KitTone.cyan,
                         ),
-                        SizedBox(width: 5.w),
-                        Text(
+                        KitChip(
+                          _difficultyLabel(difficulty),
+                          tone: _difficultyTone(difficulty),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 8.h),
+                    Wrap(
+                      spacing: 12.w,
+                      runSpacing: 4.h,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _meta(
+                          Icons.star_rounded,
+                          KitTone.warn.color,
                           (tutorial['rating'] ?? '—').toString(),
-                          style: TextStyle(
-                            fontSize: 13.sp,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textLight,
-                          ),
                         ),
-                        SizedBox(width: 15.w),
-                        Icon(
-                          Icons.visibility,
-                          color: AppColors.accentCyan,
-                          size: 16.r,
-                        ),
-                        SizedBox(width: 5.w),
-                        Text(
+                        _meta(
+                          Icons.visibility_outlined,
+                          AppColors.textSecondary,
                           tutorial['views'] as String? ?? '—',
-                          style: TextStyle(
-                            fontSize: 13.sp,
-                            color: AppColors.textLight,
-                          ),
                         ),
-                        const Spacer(),
                         Text(
                           context.tr(tutorial['costKey'] as String),
-                          style: TextStyle(
+                          style: AppTextStyles.caption.copyWith(
                             fontSize: 12.sp,
                             fontWeight: FontWeight.w600,
-                            color: _successGreen,
+                            color: KitTone.ok.color,
                           ),
                         ),
                       ],
                     ),
+                    SizedBox(height: 4.h),
+                    Text(
+                      context
+                          .tr('tutorial_by')
+                          .replaceAll(
+                            '{name}',
+                            context.tr('tutorial_sample_author'),
+                          ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption,
+                    ),
                   ],
+                ),
+              ),
+              IconButton(
+                tooltip: context.tr('save'),
+                isSelected: bookmarked,
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  setState(() => tutorial['bookmarked'] = !bookmarked);
+                },
+                icon: Icon(
+                  bookmarked ? Icons.bookmark : Icons.bookmark_border,
+                  color: bookmarked
+                      ? AppColors.accentCyan
+                      : AppColors.textSecondary,
+                  size: 22.r,
                 ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _meta(IconData icon, Color color, String text) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14.r, color: color),
+        SizedBox(width: 3.w),
+        Text(
+          text,
+          textDirection: TextDirection.ltr,
+          style: AppTextStyles.caption.copyWith(
+            fontSize: 12.sp,
+            color: AppColors.textLight,
+          ),
+        ),
+      ],
     );
   }
 
@@ -613,30 +655,10 @@ class _VideoTutorialsScreenState extends State<VideoTutorialsScreen> {
         : context.tr('minutes_n').replaceAll('{n}', m.group(1)!);
   }
 
-  Color _getDifficultyColor(String difficulty) {
-    switch (difficulty) {
-      case 'Beginner':
-        return _successGreen;
-      case 'Intermediate':
-        return _ratingYellow;
-      case 'Advanced':
-        return AppColors.accentOrange;
-      default:
-        return AppColors.accentCyan;
-    }
-  }
-
-  Widget _buildUploadButton() {
-    return FloatingActionButton.extended(
-      onPressed: () {
-        Navigator.pushNamed(context, AppRoutes.uploadVideo);
-      },
-      backgroundColor: AppColors.accentOrange,
-      icon: const Icon(Icons.upload),
-      label: Text(
-        context.tr('upload'),
-        style: const TextStyle(fontWeight: FontWeight.w700),
-      ),
-    );
-  }
+  KitTone _difficultyTone(String difficulty) => switch (difficulty) {
+    'Beginner' => KitTone.ok,
+    'Intermediate' => KitTone.warn,
+    'Advanced' => KitTone.orange,
+    _ => KitTone.cyan,
+  };
 }

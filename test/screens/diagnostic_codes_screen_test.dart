@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/code
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/diagnostic_codes_screen.dart';
 
 import '../helpers/fake_obd_adapter.dart';
+import 'helpers/screen_harness.dart' as h;
 
 // ── Wrapper ───────────────────────────────────────────────────────────────────
 
@@ -167,7 +169,7 @@ void main() {
       expect(find.text('P0171'), findsOneWidget);
       // C1201 is built but may be off-screen; drag the list to bring it into
       // the rendered area, then verify exactly one chip shows the code.
-      // Two ListViews: horizontal filter chips (first) + vertical DTC list (last).
+      // The code list is the screen's only (vertical) ListView.
       await tester.drag(find.byType(ListView).last, const Offset(0, -400));
       await tester.pump();
       expect(find.text('C1201'), findsOneWidget);
@@ -456,4 +458,288 @@ void main() {
           findsOneWidget);
     });
   });
+  // ── Compact layout (design kit) ───────────────────────────────────────────
+
+  group('small phone layout', () {
+    setUpAll(h.loadAppFonts);
+
+    /// Connects an adapter that also reports readiness monitors and a
+    /// freeze frame, so every block of the screen is on screen.
+    Future<void> connectRich(List<String> dtcs) async {
+      final rich = _RichFakeAdapter()..dtcsToReturn = dtcs;
+      OBDService.setTestAdapter(rich);
+      addTearDown(rich.dispose);
+      await OBDService.instance.initialize(MockBluetoothDevice());
+    }
+
+    for (final locale in [h.en, h.ar]) {
+      final lang = locale.languageCode;
+
+      testWidgets('[$lang] codes, readiness and freeze frame fit 360x640', (
+        tester,
+      ) async {
+        await connectRich(['P0300', '~P0171', 'C1201', 'U0140', 'B1000']);
+        await h.pumpScreen(
+          tester,
+          _screen(),
+          locale: locale,
+          size: h.smallPhone,
+        );
+        await tester.pumpAndSettle();
+        h.expectNoException(tester);
+
+        expect(
+          find.text(h.tr('dtc_codes_count_few', locale).replaceAll('{n}', '5')),
+          findsOneWidget,
+        );
+        expect(find.text(h.tr('emissions_readiness', locale)), findsOneWidget);
+        expect(find.text(h.tr('mil_on', locale)), findsOneWidget);
+        expect(find.text(h.tr('export_report', locale)), findsOneWidget);
+        expect(
+          h.directionAt(tester, find.byType(DiagnosticCodesScreen)),
+          lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+        );
+
+        // Filter chips keep a 44px touch target.
+        final chip = find.ancestor(
+          of: find.text(h.tr('all', locale)),
+          matching: find.byType(InkWell),
+        );
+        expect(tester.getSize(chip.first).height, greaterThanOrEqualTo(44));
+
+        // Scroll through every card (freeze frame included).
+        await tester.scrollUntilVisible(
+          find.text('B1000'),
+          200,
+          scrollable: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        );
+        await tester.pumpAndSettle();
+        h.expectNoException(tester);
+        expect(find.text(h.tr('freeze_frame_title', locale)), findsWidgets);
+        expect(find.text(h.tr('view_details', locale)), findsWidgets);
+      });
+
+      testWidgets('[$lang] filter with no match shows the filter empty state', (
+        tester,
+      ) async {
+        await connectRich(['P0300']);
+        await h.pumpScreen(
+          tester,
+          _screen(),
+          locale: locale,
+          size: h.smallPhone,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text(h.tr('network', locale)).first);
+        await tester.pumpAndSettle();
+        h.expectNoException(tester);
+        expect(find.text('P0300'), findsNothing);
+        expect(find.text(h.tr('dtc_filter_empty', locale)), findsOneWidget);
+        // Not the "vehicle has no codes" message: the codes still exist.
+        expect(find.text(h.tr('no_codes_found', locale)), findsNothing);
+      });
+
+      testWidgets('[$lang] freeze-frame readings keep their reading order', (
+        tester,
+      ) async {
+        // The adapter's real format: symbol units sit on the number.
+        final adapter = _RealFormatFreezeFrameAdapter()
+          ..dtcsToReturn = ['P0300'];
+        OBDService.setTestAdapter(adapter);
+        addTearDown(adapter.dispose);
+        await OBDService.instance.initialize(MockBluetoothDevice());
+        await h.pumpScreen(
+          tester,
+          _screen(),
+          locale: locale,
+          size: h.smallPhone,
+        );
+        await tester.pumpAndSettle();
+        h.expectNoException(tester);
+
+        /// The freeze-frame pill whose text contains [needle].
+        RenderParagraph pill(String needle) => tester.renderObject(
+          find.byWidgetPredicate(
+            (w) => w is RichText && w.text.toPlainText().contains(needle),
+          ),
+        );
+
+        /// Left edge of the [n]th glyph after [needle] starts in [p].
+        double leftOf(RenderParagraph p, String needle, [int n = 0]) {
+          final i = p.text.toPlainText().indexOf(needle) + n;
+          return p
+              .getBoxesForSelection(
+                TextSelection(baseOffset: i, extentOffset: i + 1),
+              )
+              .first
+              .left;
+        }
+
+        // "91°C" / "+4.7%" read left to right, also inside Arabic text
+        // (they used to show as "C°91").
+        final coolant = pill('91°C');
+        expect(leftOf(coolant, '91°C'), lessThan(leftOf(coolant, '91°C', 2)));
+        expect(
+          leftOf(coolant, '91°C', 2),
+          lessThan(leftOf(coolant, '91°C', 3)),
+        );
+        final trim = pill('4.7%');
+        expect(leftOf(trim, '4.7%'), lessThan(leftOf(trim, '4.7%', 3)));
+
+        if (lang == 'ar') {
+          // An Arabic unit stays right-to-left: the number sits to the
+          // right of "كم/س".
+          final kmh = h.tr('unit_kmh', locale);
+          final speed = pill(kmh);
+          expect(leftOf(speed, '42'), greaterThan(leftOf(speed, kmh)));
+          // The label still comes first (rightmost) in Arabic.
+          final label = h.tr('report_sensor_coolant', locale);
+          expect(
+            leftOf(coolant, label),
+            greaterThan(leftOf(coolant, '91°C', 3)),
+          );
+        }
+      });
+
+      testWidgets('[$lang] filter chip row scrolls edge to edge', (
+        tester,
+      ) async {
+        await connectRich(['P0300', 'U0140']);
+        await h.pumpScreen(
+          tester,
+          _screen(),
+          locale: locale,
+          size: h.smallPhone,
+        );
+        await tester.pumpAndSettle();
+
+        final row = find.byKey(const Key('dtc_filter_row'));
+        final screen = tester.getRect(find.byType(DiagnosticCodesScreen));
+        final rowRect = tester.getRect(row);
+        // Not clipped by the 20px content inset: it spans the full width.
+        expect(rowRect.left, moreOrLessEquals(screen.left));
+        expect(rowRect.right, moreOrLessEquals(screen.right));
+
+        Rect chip(String key) => tester.getRect(
+          find
+              .ancestor(
+                of: find.descendant(
+                  of: row,
+                  matching: find.text(h.tr(key, locale)),
+                ),
+                matching: find.byType(InkWell),
+              )
+              .first,
+        );
+        final inset = 20.w;
+        final rtl = lang == 'ar';
+        // The first chip lines up with the cards (leading inset).
+        final all = chip('all');
+        if (rtl) {
+          expect(
+            all.right,
+            moreOrLessEquals(screen.right - inset, epsilon: 0.5),
+          );
+        } else {
+          expect(all.left, moreOrLessEquals(screen.left + inset, epsilon: 0.5));
+        }
+
+        // Scrolled to the end, the last chip ("Network") is whole and keeps
+        // (at least) the trailing inset. The shorter Arabic labels may fit
+        // without scrolling.
+        await tester.drag(row, Offset(rtl ? 600 : -600, 0));
+        await tester.pumpAndSettle();
+        final network = chip('network');
+        if (rtl) {
+          expect(network.left, greaterThanOrEqualTo(screen.left + inset - 0.5));
+        } else {
+          expect(network.right, lessThanOrEqualTo(screen.right - inset + 0.5));
+          // English overflows the 360px width, so the row did scroll.
+          expect(chip('all').left, lessThan(screen.left + inset - 1));
+        }
+        h.expectNoException(tester);
+      });
+
+      testWidgets('[$lang] not-connected state fits 360x640', (tester) async {
+        await h.pumpScreen(
+          tester,
+          _screen(),
+          locale: locale,
+          size: h.smallPhone,
+        );
+        await tester.pump();
+        h.expectNoException(tester);
+        expect(find.text(h.tr('no_obd_connected', locale)), findsOneWidget);
+        expect(find.text(h.tr('go_to_connection', locale)), findsOneWidget);
+      });
+
+      testWidgets('[$lang] clear dialog fits 360x640', (tester) async {
+        await connectRich(['P0300', 'P0420']);
+        await h.pumpScreen(
+          tester,
+          _screen(),
+          locale: locale,
+          size: h.smallPhone,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.clear_all));
+        await tester.pumpAndSettle();
+        h.expectNoException(tester);
+        expect(find.text(h.tr('clear_codes', locale)), findsOneWidget);
+        expect(find.text(h.tr('cancel', locale)), findsOneWidget);
+        expect(find.text(h.tr('clear', locale)), findsOneWidget);
+      });
+    }
+  });
+}
+
+/// Adapter that also reports a freeze frame and readiness monitors.
+class _RichFakeAdapter extends FakeOBDAdapter {
+  @override
+  Future<Map<String, String>> getFreezeFrame() async => {
+    'RPM': '850 rpm',
+    'Speed': '42 km/h',
+    'Coolant': '91 °C',
+    'Engine Load': '38 %',
+    'Fuel Trim': '+4.7 %',
+    'MAP': '35 kPa',
+  };
+
+  @override
+  Future<ReadinessResult> getReadinessMonitors() async =>
+      const ReadinessResult(
+        milOn: true,
+        dtcCount: 2,
+        monitors: [
+          ReadinessMonitor(name: 'Misfire', status: MonitorStatus.ready),
+          ReadinessMonitor(name: 'Fuel System', status: MonitorStatus.ready),
+          ReadinessMonitor(name: 'Components', status: MonitorStatus.ready),
+          ReadinessMonitor(name: 'Catalyst', status: MonitorStatus.notReady),
+          ReadinessMonitor(
+            name: 'Heated Catalyst',
+            status: MonitorStatus.notApplicable,
+          ),
+          ReadinessMonitor(name: 'Evap System', status: MonitorStatus.notReady),
+          ReadinessMonitor(
+            name: 'O2 Sensor Heater',
+            status: MonitorStatus.ready,
+          ),
+        ],
+      );
+}
+
+/// Freeze frame in the exact format the ELM327 adapter produces
+/// ("91°C", "+4.7%": symbol units attached to the number).
+class _RealFormatFreezeFrameAdapter extends FakeOBDAdapter {
+  @override
+  Future<Map<String, String>> getFreezeFrame() async => {
+    'RPM': '850 rpm',
+    'Speed': '42 km/h',
+    'Coolant': '91°C',
+    'Fuel Trim': '+4.7%',
+  };
 }

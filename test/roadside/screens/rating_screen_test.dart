@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mycar/core/network/api_exception.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/roadside/data/models/driver_model.dart';
 import 'package:mycar/modules/roadside/data/models/service_request.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_bloc.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_state.dart';
 import 'package:mycar/modules/roadside/presentation/pages/rating_screen.dart';
+import 'package:mycar/modules/roadside/presentation/widgets/roadside_ui.dart';
 
 import 'roadside_screen_harness.dart';
 
@@ -33,9 +35,9 @@ void main() {
         bloc: bloc, screen: const RatingScreen(), locale: locale);
   }
 
-  final submit = find.byType(ElevatedButton);
-  ElevatedButton submitButton(WidgetTester tester) =>
-      tester.widget<ElevatedButton>(submit);
+  final submit = find.byType(KitButton);
+  KitButton submitButton(WidgetTester tester) =>
+      tester.widget<KitButton>(submit);
   Finder star(int i) => find.byIcon(Icons.star_outline_rounded).at(i);
 
   Future<void> tapSubmit(WidgetTester tester) async {
@@ -50,8 +52,8 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('Service Completed!'), findsOneWidget);
-      expect(find.text('\$77.50'), findsOneWidget);
-      expect(find.text('✓ Paid'), findsOneWidget);
+      expect(find.text(roadsideMoney(77.5)), findsOneWidget); // $77.50
+      expect(find.text('Paid'), findsOneWidget);
       expect(find.text('Ahmed Al-Rashidi'), findsOneWidget);
       expect(find.text('How was your experience?'), findsOneWidget);
       expect(find.text('Skip & Done'), findsOneWidget);

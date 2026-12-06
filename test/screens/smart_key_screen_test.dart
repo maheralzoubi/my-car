@@ -33,6 +33,213 @@ void main() {
   });
   tearDown(() => fake.dispose());
 
+  group('central locking', () {
+    // A BMW VIN: WBA… decodes to BMW, the one maker with a known locking
+    // command so far.
+    const bmwVin = 'WBALW7C54BC123456';
+
+    Future<void> connect({String? vin = bmwVin}) async {
+      fake.vinToReturn = vin;
+      await OBDService.instance.initialize(MockBluetoothDevice());
+    }
+
+    testWidgets('a confirmed unlock sends the command and moves the screen', (
+      tester,
+    ) async {
+      await connect();
+      fake.lockResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Live'), findsOneWidget);
+      await tester.tap(find.text('Unlock'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.lockCommands, [false]);
+      expect(find.text('Doors unlocked.'), findsOneWidget);
+      // The lock overlay is gone: the car confirmed it.
+      expect(find.text('Unlocked'), findsOneWidget);
+      // Let the snack bar's own timer run out before the tree is torn down.
+      await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('a refused command leaves the car shown as locked and says '
+        'what the module answered', (tester) async {
+      await connect();
+      fake.lockResult = const CommandResult(
+        CommandStatus.refused,
+        '6F1/00 → 7F 2E 33 securityAccessDenied',
+      );
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Unlock'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.lockCommands, [false]);
+      // Still locked — the screen must not animate a lock that failed.
+      expect(find.text('Locked'), findsOneWidget);
+      expect(
+        find.textContaining('securityAccessDenied', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('the screen follows the car: locks read as shut show locked '
+        'even though no button was pressed', (tester) async {
+      await connect();
+      fake.lockStatusToReturn = const {
+        CarLock.driver: DoorLock.locked,
+        CarLock.passenger: DoorLock.secured,
+        CarLock.driverRear: DoorLock.locked,
+        CarLock.passengerRear: DoorLock.locked,
+        CarLock.tailgate: DoorLock.locked,
+        CarLock.rearScreen: DoorLock.unknown,
+      };
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      // The rear screen is not a door: an unknown there must not read as
+      // "a door is open".
+      expect(find.text('Locked'), findsOneWidget);
+    });
+
+    testWidgets('a door the car reports unlocked shows unlocked, whatever '
+        'the last command was', (tester) async {
+      await connect();
+      fake.lockStatusToReturn = const {
+        CarLock.driver: DoorLock.locked,
+        CarLock.passenger: DoorLock.unlocked, // did not actually lock
+        CarLock.driverRear: DoorLock.locked,
+        CarLock.passengerRear: DoorLock.locked,
+        CarLock.tailgate: DoorLock.locked,
+        CarLock.rearScreen: DoorLock.locked,
+      };
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Unlocked'), findsOneWidget);
+    });
+
+    testWidgets('find car sends the maker commands and reports back', (
+      tester,
+    ) async {
+      await connect();
+      fake.actionResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Find Car'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.actionsRun, [CarAction.findCar]);
+      await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('every action the car supports gets a tile, and opening '
+        'the windows sends straight away', (tester) async {
+      await connect();
+      fake.actionResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      for (final label in [
+        'Find Car',
+        'Windows Down',
+        'Windows Up',
+        'Wipers',
+        'Wheel Heater',
+        'Seat Heater',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+
+      await tester.tap(find.text('Windows Down'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(fake.actionsRun, [CarAction.windowsOpen]);
+      await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('closing the windows asks first: cancelling sends nothing', (
+      tester,
+    ) async {
+      await connect();
+      fake.actionResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Windows Up'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Close all windows?'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(fake.actionsRun, isEmpty);
+    });
+
+    testWidgets('closing the windows sends once confirmed', (tester) async {
+      await connect();
+      fake.actionResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Windows Up'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Send'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.actionsRun, [CarAction.windowsClose]);
+      await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('a car with no known actions shows only the climate demo '
+        'tile', (tester) async {
+      await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Windows Down'), findsNothing);
+      expect(find.text('Find Car'), findsNothing);
+      expect(find.text('Climate'), findsOneWidget);
+    });
+
+    testWidgets('a maker with no locking command stays a demo and sends '
+        'nothing', (tester) async {
+      await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Demo'), findsOneWidget);
+      await tester.tap(find.text('Unlock'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.lockCommands, isEmpty);
+      expect(
+        find.textContaining('only animate', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('without an adapter nothing is sent and the screen says to '
+        'connect one', (tester) async {
+      await _pump(tester); // never initialized
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Demo'), findsOneWidget);
+      await tester.tap(find.text('Unlock'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.lockCommands, isEmpty);
+      expect(
+        find.textContaining('Connect the adapter', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 9));
+    });
+  });
+
   group('rendering', () {
     for (final locale in [en, ar]) {
       testWidgets('renders at phone size (${locale.languageCode})', (
@@ -100,6 +307,36 @@ void main() {
       expect(find.text(tr('start_engine')), findsOneWidget);
       expect(find.text(tr('stop_engine')), findsNothing);
       expect(_powerIcons(), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('locked: start engine is a disabled button with a visible '
+        'reason; unlocking enables it', (tester) async {
+      await _pump(tester);
+      final button = find.bySemanticsLabel(tr('start_engine'));
+      expect(
+        tester.getSemantics(button),
+        matchesSemantics(
+          isButton: true,
+          hasEnabledState: true,
+          label: tr('start_engine'),
+        ),
+      );
+      expect(find.text(tr('smart_key_unlock_first')), findsOneWidget);
+
+      await tapVisible(tester, find.text(tr('unlock')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester.getSemantics(button),
+        matchesSemantics(
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true, // screen readers can press it once unlocked
+          label: tr('start_engine'),
+        ),
+      );
+      expect(find.text(tr('smart_key_unlock_first')), findsNothing);
       await unmount(tester);
     });
 
@@ -189,22 +426,19 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets(
-      'quick actions respond instead of a dead tap',
-      (tester) async {
-        await _pump(tester);
-        for (final key in ['climate', 'find_car']) {
-          await tapVisible(tester, find.text(tr(key)));
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(find.byType(SnackBar), findsOneWidget, reason: key);
-          ScaffoldMessenger.of(
-            tester.element(find.byType(SmartKeyScreen)),
-          ).removeCurrentSnackBar();
-          await tester.pump(const Duration(milliseconds: 300));
-        }
-        await unmount(tester);
-      },
-    );
+    testWidgets('quick actions respond instead of a dead tap', (tester) async {
+      await _pump(tester);
+      for (final key in ['climate', 'find_car']) {
+        await tapVisible(tester, find.text(tr(key)));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(SnackBar), findsOneWidget, reason: key);
+        ScaffoldMessenger.of(
+          tester.element(find.byType(SmartKeyScreen)),
+        ).removeCurrentSnackBar();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await unmount(tester);
+    });
 
     for (final locale in [en, ar]) {
       for (final size in [phonePortrait, smallPhone]) {

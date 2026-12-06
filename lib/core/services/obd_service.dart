@@ -5,10 +5,12 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'obd_adapter.dart';
 import 'obd_log.dart';
+import 'obd_modules.dart';
 
 export 'obd_adapter.dart'
     show
         OBDLiveData,
+        OBDReading,
         ReadinessMonitor,
         ReadinessResult,
         MonitorStatus,
@@ -17,6 +19,7 @@ export 'obd_adapter.dart'
         OBDConnectException,
         OBDAdapterInfo;
 export 'obd_log.dart' show OBDLog;
+export 'obd_modules.dart';
 
 /// Singleton facade over [OBDAdapter].
 ///
@@ -246,13 +249,163 @@ class OBDService {
     return _withPollingPaused<String?>(_adapter.getVin, null);
   }
 
-  /// Disconnects from the adapter and resets state.
+  /// Fault codes of the modules a standard scan never reaches (ABS, airbag,
+  /// steering…), read one module at a time with the addresses of the maker
+  /// decoded from [vin]. Empty when the maker has no [VehicleProfile], or
+  /// the link / adapter can't address single modules; a module missing from
+  /// the result is simply unknown.
+  Future<List<ModuleScanResult>> scanModules(String? vin) async {
+    const title = 'Module scan';
+    final profile = VehicleProfile.forVin(vin);
+    if (!_initialized) return const [];
+    // Only the maker part of the VIN goes into the shareable log.
+    final wmi = vin == null || vin.length < 3 ? null : vin.substring(0, 3);
+    if (profile == null) {
+      OBDLog.instance.pin(title, [
+        wmi == null
+            ? 'skipped: the car did not give a VIN (mode 09 PID 02)'
+            : 'skipped: no module addresses for maker "$wmi"',
+      ]);
+      return const [];
+    }
+    final results = await _withPollingPaused(
+      () => _adapter.scanModules(profile),
+      const <ModuleScanResult>[],
+    );
+    OBDLog.instance.pin(title, [
+      'maker "$wmi" → profile ${profile.id}',
+      if (results.isEmpty) 'no module could be addressed',
+      for (final r in results)
+        '${r.module.name}: ${r.status.name}'
+            '${r.wasRead ? ' (${r.dtcs.length} codes)' : ''}',
+    ]);
+    return results;
+  }
+
+  /// Locks or unlocks the doors of the car with this [vin], when its maker
+  /// has a known diagnostic locking command.
+  ///
+  /// This moves a real actuator on a real car, so the result is reported as
+  /// the module gave it: only [CommandResult.ok] means the car acted.
+  Future<CommandResult> setCentralLocking(
+    String? vin, {
+    required bool lock,
+  }) async {
+    const title = 'Central locking';
+    if (!_initialized) {
+      return const CommandResult(CommandStatus.unreachable);
+    }
+    final profile = VehicleProfile.forVin(vin);
+    if (profile?.centralLocking == null) {
+      OBDLog.instance.pin(title, [
+        profile == null
+            ? 'skipped: no profile for this car'
+            : 'skipped: no locking command known for ${profile.id}',
+      ]);
+      return const CommandResult(CommandStatus.unsupported);
+    }
+    final result = await _withPollingPaused(
+      () => _adapter.setCentralLocking(profile!, lock: lock),
+      const CommandResult(CommandStatus.unreachable),
+    );
+    OBDLog.instance.pin(title, [
+      '${lock ? 'lock' : 'unlock'} → ${result.status.name}',
+      ?result.detail,
+    ]);
+    return result;
+  }
+
+  /// State of every door lock of the car with this [vin]; null when it
+  /// cannot be read, which the caller must show as unknown rather than
+  /// assume either way.
+  Future<Map<CarLock, DoorLock>?> readLockStatus(String? vin) async {
+    if (!_initialized) return null;
+    final profile = VehicleProfile.forVin(vin);
+    if (profile?.lockStatus == null) return null;
+    return _withPollingPaused<Map<CarLock, DoorLock>?>(
+      () => _adapter.readLockStatus(profile!),
+      null,
+    );
+  }
+
+  /// Reads the car's service data as raw bytes, and pins it to the
+  /// diagnostic log. Empty when this maker has no known service read or
+  /// nothing answered.
+  Future<Map<int, List<int>>> readServiceData(String? vin) async {
+    const title = 'Service data (raw)';
+    if (!_initialized) return const {};
+    final profile = VehicleProfile.forVin(vin);
+    if (profile?.serviceData == null) return const {};
+    final data = await _withPollingPaused<Map<int, List<int>>>(
+      () => _adapter.readServiceData(profile!),
+      const {},
+    );
+    OBDLog.instance.pin(title, [
+      if (data.isEmpty) 'nothing answered',
+      for (final e in data.entries) '${_hex4(e.key)}: ${_hexBytes(e.value)}',
+    ]);
+    return data;
+  }
+
+  static String _hex4(int v) =>
+      v.toRadixString(16).toUpperCase().padLeft(4, '0');
+
+  /// Bytes as spaced hex, the form they can be read back or pasted in.
+  static String hexBytes(List<int> bytes) => _hexBytes(bytes);
+
+  static String _hexBytes(List<int> bytes) => [
+    for (final b in bytes) b.toRadixString(16).toUpperCase().padLeft(2, '0'),
+  ].join(' ');
+
+  /// Which [CarAction]s this car's maker can actually be asked to do.
+  /// Empty without a link or a profile, so the UI offers nothing it
+  /// cannot deliver.
+  Set<CarAction> availableActions(String? vin) {
+    if (!_initialized) return const {};
+    return VehicleProfile.forVin(vin)?.actions.keys.toSet() ?? const {};
+  }
+
+  /// Runs one manufacturer action — hazards and horn, the windows, the
+  /// wipers, a heater — on the car with this [vin].
+  Future<CommandResult> runAction(String? vin, CarAction action) async {
+    if (!_initialized) {
+      return const CommandResult(CommandStatus.unreachable);
+    }
+    final profile = VehicleProfile.forVin(vin);
+    if (profile == null || !profile.actions.containsKey(action)) {
+      return const CommandResult(CommandStatus.unsupported);
+    }
+    final result = await _withPollingPaused(
+      () => _adapter.runAction(profile, action),
+      const CommandResult(CommandStatus.unreachable),
+    );
+    OBDLog.instance.pin('Action: ${action.name}', [
+      result.status.name,
+      ?result.detail,
+    ]);
+    return result;
+  }
+
+  /// One manufacturer data identifier (UDS service 0x22) of one module; null
+  /// when it didn't answer.
+  Future<List<int>?> readModuleData(ModuleAddress address, int did) async {
+    if (!_initialized) return null;
+    return _withPollingPaused<List<int>?>(
+      () => _adapter.readModuleData(address, did),
+      null,
+    );
+  }
+
+  /// Disconnects from the adapter and resets state. Like a mid-session drop,
+  /// the last snapshot is dropped so screens show "no data" (`--`) rather
+  /// than frozen readings, and [connectionStateStream] reports the change.
   Future<void> disconnect() async {
     _pollingWanted = false;
     _adapter.stopLiveData();
     await _adapter.disconnect();
     _initialized = false;
     _adapterInfo = null;
+    _currentData = const OBDLiveData();
     _setState(OBDConnectionState.disconnected);
   }
 }

@@ -91,7 +91,8 @@ Future<void> _pump(
   await tester.pump(const Duration(milliseconds: 600));
 }
 
-/// The custom toggles, in order: notifications, auto scan, dark mode, sound.
+/// The custom toggles, in order: notifications, auto scan, sound.
+/// (No dark-mode toggle: the design is dark-only.)
 Finder get _toggles => find.byType(AnimatedAlign);
 
 bool _isOn(WidgetTester tester, int i) {
@@ -150,7 +151,6 @@ void main() {
           'danger_zone',
           'notifications',
           'auto_scan',
-          'dark_mode',
           'sound_effects',
           'dash_cam',
           'dtc_lookup',
@@ -160,6 +160,8 @@ void main() {
         ]) {
           expect(find.text(tr(key, locale)), findsOneWidget, reason: key);
         }
+        // The app is dark-only: no dark-mode switch that does nothing.
+        expect(find.text(tr('dark_mode', locale)), findsNothing);
         expect(
           directionAt(tester, find.byType(SettingsScreen)),
           locale == ar ? TextDirection.rtl : TextDirection.ltr,
@@ -257,17 +259,17 @@ void main() {
 
     testWidgets('toggles flip on tap', (tester) async {
       await _pump(tester);
-      expect(_toggles, findsNWidgets(4));
-      final before = [for (var i = 0; i < 4; i++) _isOn(tester, i)];
-      expect(before, [true, false, true, true]);
+      expect(_toggles, findsNWidgets(3));
+      final before = [for (var i = 0; i < 3; i++) _isOn(tester, i)];
+      expect(before, [true, false, true]);
 
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < 3; i++) {
         await tapVisible(tester, _toggles.at(i));
         await tester.pumpAndSettle();
       }
       expect(
-        [for (var i = 0; i < 4; i++) _isOn(tester, i)],
-        [false, true, false, false],
+        [for (var i = 0; i < 3; i++) _isOn(tester, i)],
+        [false, true, false],
       );
     });
 
@@ -429,7 +431,7 @@ void main() {
     }
 
     List<bool> toggleStates(WidgetTester tester) => [
-      for (var i = 0; i < 4; i++) _isOn(tester, i),
+      for (var i = 0; i < 3; i++) _isOn(tester, i),
     ];
 
     Future<void> reopenSettings(WidgetTester tester) async {
@@ -530,10 +532,10 @@ void main() {
       await seedAccount();
       await _pump(tester);
       // Seeded: notifications off, auto-scan on, units imperial.
-      expect(toggleStates(tester), [false, true, true, true]);
+      expect(toggleStates(tester), [false, true, true]);
       expect(find.text(tr('units_imperial')), findsOneWidget);
 
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < 3; i++) {
         await tapVisible(tester, _toggles.at(i));
         await tester.pumpAndSettle();
       }
@@ -544,25 +546,26 @@ void main() {
 
       expect(_stored['pref_notifications'], 'true');
       expect(_stored['pref_auto_scan'], 'false');
-      expect(_stored['pref_dark_mode'], 'false');
+      // No dark-mode row any more, so nothing writes that key.
+      expect(_stored.containsKey('pref_dark_mode'), isFalse);
       expect(_stored['pref_sound_effects'], 'false');
       expect(_stored['pref_units'], 'Metric');
 
       await tester.tap(find.byIcon(Icons.arrow_back));
       await tester.pumpAndSettle();
       await reopenSettings(tester);
-      expect(toggleStates(tester), [true, false, false, false]);
+      expect(toggleStates(tester), [true, false, false]);
       expect(find.text(tr('units_metric')), findsOneWidget);
     });
 
     testWidgets('preferences reset to defaults after logout', (tester) async {
       await seedAccount();
       await _pump(tester);
-      expect(toggleStates(tester), [false, true, true, true]);
+      expect(toggleStates(tester), [false, true, true]);
       await confirmLogout(tester);
 
       await reopenSettings(tester);
-      expect(toggleStates(tester), [true, false, true, true]);
+      expect(toggleStates(tester), [true, false, true]);
       expect(find.text(tr('units_metric')), findsOneWidget);
       expect(find.text(tr('profile_guest')), findsOneWidget);
       expect(find.text('Jane Tester'), findsNothing);
@@ -632,37 +635,36 @@ void main() {
       }
     }
 
-    testWidgets(
-      'items with nothing behind them say so instead of a dead tap',
-      (tester) async {
-        await _pump(tester);
-        for (final key in [
-          'vehicle_profile',
-          'data_privacy',
-          'terms_of_service',
-          'privacy_policy',
-          'support',
-        ]) {
-          final pushedBefore = _observer.pushed.length;
-          await tapVisible(tester, find.text(tr(key)));
-          await tester.pumpAndSettle();
-          final responded =
-              _observer.pushed.length > pushedBefore ||
-              find.byType(SnackBar).evaluate().isNotEmpty;
-          expect(responded, isTrue, reason: key);
-          // Close whatever opened before the next row.
-          if (find.byType(SettingsScreen).evaluate().isEmpty ||
-              find.byType(AlertDialog).evaluate().isNotEmpty) {
-            await tester.pageBack();
-            await tester.pumpAndSettle();
-          }
-          ScaffoldMessenger.of(
-            tester.element(find.byType(SettingsScreen)),
-          ).removeCurrentSnackBar();
+    testWidgets('items with nothing behind them say so instead of a dead tap', (
+      tester,
+    ) async {
+      await _pump(tester);
+      for (final key in [
+        'vehicle_profile',
+        'data_privacy',
+        'terms_of_service',
+        'privacy_policy',
+        'support',
+      ]) {
+        final pushedBefore = _observer.pushed.length;
+        await tapVisible(tester, find.text(tr(key)));
+        await tester.pumpAndSettle();
+        final responded =
+            _observer.pushed.length > pushedBefore ||
+            find.byType(SnackBar).evaluate().isNotEmpty;
+        expect(responded, isTrue, reason: key);
+        // Close whatever opened before the next row.
+        if (find.byType(SettingsScreen).evaluate().isEmpty ||
+            find.byType(AlertDialog).evaluate().isNotEmpty) {
+          await tester.pageBack();
           await tester.pumpAndSettle();
         }
-      },
-    );
+        ScaffoldMessenger.of(
+          tester.element(find.byType(SettingsScreen)),
+        ).removeCurrentSnackBar();
+        await tester.pumpAndSettle();
+      }
+    });
 
     testWidgets('Data & Privacy opens a summary of what the app stores and '
         'sends; the info-only rows explain they are not available', (

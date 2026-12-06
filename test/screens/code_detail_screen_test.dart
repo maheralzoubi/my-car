@@ -6,15 +6,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/services/dtc_repository.dart';
 import 'package:mycar/core/services/obd_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/code_detail_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/diagnostic_codes_screen.dart';
+import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/solution_screen.dart';
 
 import '../helpers/fake_obd_adapter.dart';
 import 'helpers/screen_harness.dart';
 
-const _critical = Color(0xFFFF1744);
-const _warning = Color(0xFFFF6B35);
-const _info = Color(0xFFFFD600);
+// Severity → design tone (critical red, warning yellow, info cyan).
+final _critical = KitTone.crit.color;
+final _warning = KitTone.warn.color;
+final _info = KitTone.cyan.color;
 
 Map<String, dynamic> _code({
   String code = 'P0300',
@@ -197,7 +200,7 @@ void main() {
       });
     }
 
-    testWidgets('unknown severity falls back to the accent colour', (
+    testWidgets('unknown severity falls back to a neutral colour', (
       tester,
     ) async {
       await pumpScreen(tester, CodeDetailScreen(code: _code(severity: 'x')));
@@ -260,7 +263,7 @@ void main() {
         observer: observer,
       );
 
-      final button = find.byType(ElevatedButton);
+      final button = find.widgetWithText(KitButton, tr('view_solution'));
       await tester.ensureVisible(button);
       await tester.pumpAndSettle();
       await tester.tap(button);
@@ -420,5 +423,44 @@ void main() {
         findsNothing,
       );
     });
+  });
+
+  // ── Solution screen (opened from "View Solution") ───────────────────────────
+
+  group('solution screen', () {
+    for (final locale in [en, ar]) {
+      final lang = locale.languageCode;
+      testWidgets('[$lang] fits a small phone and shows the code', (
+        tester,
+      ) async {
+        await pumpScreen(
+          tester,
+          SolutionScreen(code: _code()),
+          locale: locale,
+          size: smallPhone,
+          pushed: true,
+        );
+        expectNoException(tester);
+        expect(find.text('P0300'), findsOneWidget);
+        expect(
+          find.text(lang == 'ar'
+              ? 'عنوان P0300'
+              : 'Random/Multiple Cylinder Misfire Detected'),
+          findsOneWidget,
+        );
+        expect(find.text(tr('solution', locale)), findsOneWidget);
+        expect(
+          find.text(
+            tr('solution_coming_soon', locale).replaceAll('{code}', 'P0300'),
+          ),
+          findsOneWidget,
+        );
+        if (lang == 'ar') expect(englishLeaks(tester), isEmpty);
+
+        await tester.tap(find.byIcon(Icons.arrow_back));
+        await tester.pumpAndSettle();
+        expect(find.text(launcherText), findsOneWidget);
+      });
+    }
   });
 }

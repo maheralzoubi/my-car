@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/services/maintenance_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/dashboardScreen/dashboard_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/maintenanceScreen/maintenance_screen.dart';
 
@@ -31,14 +32,17 @@ String _dueAlertText(WidgetTester tester) {
       .join(' ');
 }
 
-/// The dashboard's "Service" warning lamp is lit (orange label).
+/// The dashboard's "Service" warning lamp is lit (warning / critical tile).
 bool _serviceLampOn(WidgetTester tester, [String lang = 'en']) {
   final label = find.descendant(
     of: find.byType(GridView),
     matching: findTr('service', lang),
   );
   expect(label, findsOneWidget, reason: 'service lamp in the warning grid');
-  return tester.widget<Text>(label).style?.color == const Color(0xFFFF6B35);
+  final tile = tester.widget<KitLampTile>(
+    find.ancestor(of: label, matching: find.byType(KitLampTile)),
+  );
+  return tile.state == LampState.warn || tile.state == LampState.crit;
 }
 
 /// Opens the maintenance tracker by route from the dashboard (the

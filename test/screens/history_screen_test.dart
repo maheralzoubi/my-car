@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/services/dtc_history_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/historyScreen/history_screen.dart';
 
 import 'helpers/screen_harness.dart';
@@ -188,8 +189,9 @@ void main() {
       _seed(_three());
       await _pump(tester, size: const Size(390, 1400));
 
+      // Mileage is shown with thousands separators.
       final expected = [
-        for (final km in [42500, 42000, 41000]) '$km ${tr('unit_km')}',
+        for (final km in ['42,500', '42,000', '41,000']) '$km ${tr('unit_km')}',
       ];
       final mileages = tester
           .widgetList<Text>(
@@ -237,8 +239,8 @@ void main() {
           (w) => w is Text && w.style?.color == c && w.style?.fontSize != null,
         ),
       );
-      expect(pill(const Color(0xFFFF1744)), findsOneWidget); // confirmed
-      expect(pill(const Color(0xFFFFD600)), findsOneWidget); // pending
+      expect(pill(KitTone.crit.color), findsOneWidget); // confirmed
+      expect(pill(KitTone.warn.color), findsOneWidget); // pending
     });
   });
 

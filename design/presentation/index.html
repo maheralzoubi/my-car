@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOCTOR CODE — مزايا التطبيق</title>
+<style>
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 400; src: url("../../assets/fonts/IBMPlexSansArabic-Regular.ttf") format("truetype"); }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 500; src: url("../../assets/fonts/IBMPlexSansArabic-Medium.ttf") format("truetype"); }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 600; src: url("../../assets/fonts/IBMPlexSansArabic-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 700; src: url("../../assets/fonts/IBMPlexSansArabic-Bold.ttf") format("truetype"); }
+
+:root {
+  --bg: #060a0f; --panel: #0d141c; --line: #1c2a37;
+  --text: #eef2f6; --soft: #a7b3bf; --mute: #63717e;
+  --cy: #00d9ff; --or: #ff6b35; --ok: #00e676;
+  --accent: var(--cy);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #000; overflow: hidden; }
+body { font-family: "IBM Plex Sans Arabic", system-ui, sans-serif; color: var(--text); }
+
+#stage { position: fixed; top: 50%; left: 50%; width: 1920px; height: 1080px; transform-origin: center; background: var(--bg); overflow: hidden; }
+.slide { position: absolute; inset: 0; padding: 84px 112px 104px; display: flex; align-items: center; gap: 84px;
+  opacity: 0; visibility: hidden;
+  background:
+    radial-gradient(900px 700px at 8% 12%, rgba(0,217,255,.10), transparent 65%),
+    radial-gradient(800px 600px at 96% 100%, rgba(255,107,53,.07), transparent 65%),
+    var(--bg); }
+.slide.or { --accent: var(--or);
+  background:
+    radial-gradient(900px 700px at 8% 12%, rgba(255,107,53,.11), transparent 65%),
+    radial-gradient(800px 600px at 96% 100%, rgba(0,217,255,.06), transparent 65%),
+    var(--bg); }
+.slide.active { opacity: 1; visibility: visible; }
+#stage.ready .slide { transition: opacity .35s ease; }
+
+.copy { flex: 1; min-width: 0; }
+.eyebrow { display: flex; align-items: center; gap: 14px; font-size: 26px; font-weight: 600; color: var(--accent); margin-bottom: 18px; }
+.eyebrow i { font-style: normal; font-size: 22px; padding: 2px 14px; border-radius: 99px; border: 1.5px solid var(--accent); direction: ltr; }
+h2 { font-size: 68px; font-weight: 700; line-height: 1.28; margin-bottom: 22px; text-wrap: balance; }
+.lead { font-size: 31px; line-height: 1.75; color: var(--soft); margin-bottom: 40px; text-wrap: pretty; max-width: 960px; }
+.points { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.points li { display: flex; gap: 20px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 20px 26px; }
+.points svg { width: 34px; height: 34px; flex: none; margin-top: 6px; color: var(--accent); }
+.points b { display: block; font-size: 29px; font-weight: 600; line-height: 1.5; }
+.points span { display: block; font-size: 25px; line-height: 1.6; color: var(--soft); }
+.n3 h2 { font-size: 58px; }
+.n3 .lead { font-size: 28px; margin-bottom: 30px; }
+.n3 .points b { font-size: 26px; }
+.n3 .points span { font-size: 23px; }
+.n3 .points li { padding: 16px 22px; }
+.n3 { gap: 64px; }
+
+.phones { flex: none; display: flex; align-items: center; gap: 36px; direction: ltr; }
+.phone { height: var(--h, 860px); aspect-ratio: 780 / 1688; border-radius: 48px; border: 9px solid #151b23; background: #0d0d0d; overflow: hidden;
+  box-shadow: 0 0 0 1.5px #2b3643, 0 40px 80px rgba(0,0,0,.55), 0 0 90px color-mix(in srgb, var(--accent) 14%, transparent); }
+.phone img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.n1 .phone { --h: 880px; }
+.n2 .phone { --h: 800px; }
+.n3 .phone { --h: 690px; border-radius: 40px; border-width: 7px; }
+.n2 .phone:nth-child(2), .n3 .phone:nth-child(2) { transform: translateY(34px); }
+.n3 .phone:nth-child(1), .n3 .phone:nth-child(3) { transform: translateY(-20px); }
+
+.foot { position: absolute; left: 112px; right: 112px; bottom: 40px; display: flex; justify-content: space-between; align-items: center; font-size: 20px; color: var(--mute); }
+.foot b { letter-spacing: 5px; font-weight: 600; color: var(--soft); direction: ltr; }
+.foot span { direction: ltr; font-variant-numeric: tabular-nums; }
+
+/* cover */
+.cover h1 { font-size: 118px; font-weight: 700; line-height: 1.18; margin-bottom: 26px; }
+.cover h1 em { font-style: normal; color: var(--cy); }
+.cover .lead { font-size: 34px; max-width: 880px; }
+.brand { font-size: 30px; font-weight: 600; letter-spacing: 9px; color: var(--cy); margin-bottom: 26px; direction: ltr; text-align: right; }
+.stats { display: flex; gap: 64px; }
+.stats div b { display: block; font-size: 72px; font-weight: 700; color: var(--cy); line-height: 1.15; direction: ltr; text-align: right; }
+.stats div span { font-size: 25px; color: var(--soft); }
+.cover .phones { gap: 0; }
+.cover .phone:nth-child(1) { --h: 760px; transform: translate(60px, 40px) rotate(-5deg); opacity: .9; }
+.cover .phone:nth-child(2) { --h: 880px; transform: none; position: relative; }
+
+/* overview */
+.over { flex-direction: column; align-items: stretch; gap: 0; justify-content: center; }
+.over h2 { margin-bottom: 12px; }
+.over .lead { margin-bottom: 44px; }
+.cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; }
+.cat { background: var(--panel); border: 1px solid var(--line); border-radius: 26px; padding: 30px 30px 34px; border-top: 4px solid var(--cy); }
+.cat.o { border-top-color: var(--or); }
+.cat h3 { font-size: 32px; font-weight: 700; margin-bottom: 18px; }
+.cat p { font-size: 26px; line-height: 1.5; color: var(--soft); padding: 11px 0; border-top: 1px solid var(--line); }
+
+/* benefits */
+.bens { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
+.ben { background: var(--panel); border: 1px solid var(--line); border-radius: 26px; padding: 30px 32px 32px; display: flex; gap: 24px; align-items: flex-start; }
+.ben .ic { width: 76px; height: 76px; flex: none; border-radius: 22px; display: grid; place-items: center; background: rgba(0,217,255,.12); color: var(--cy); }
+.ben.o .ic { background: rgba(255,107,53,.14); color: var(--or); }
+.ben .ic svg { width: 40px; height: 40px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ben h3 { font-size: 34px; font-weight: 700; line-height: 1.4; margin-bottom: 8px; }
+.ben p { font-size: 25px; line-height: 1.65; color: var(--soft); }
+
+/* investor slides */
+.bens.c4 { grid-template-columns: repeat(4, 1fr); }
+.bens.c4 .ben { flex-direction: column; gap: 20px; padding: 34px 30px 36px; }
+.bens.c3 .ben { flex-direction: column; gap: 22px; padding: 38px 34px 40px; }
+.bens.c3 .ben h3 { font-size: 38px; }
+.bens.c3 .ben p { font-size: 27px; }
+.ben .tag { margin-top: 16px; font-size: 24px; font-weight: 600; color: var(--text); }
+.ph { color: var(--or); border: 2px dashed var(--or); border-radius: 10px; padding: 0 12px; font-weight: 600; white-space: nowrap; unicode-bidi: isolate; }
+.strip { display: flex; gap: 26px; margin-top: 28px; }
+.strip div { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 22px 30px; font-size: 27px; color: var(--soft); display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+table.cmp { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 26px; overflow: hidden; }
+.cmp th, .cmp td { padding: 22px 30px; text-align: right; border-top: 1px solid var(--line); line-height: 1.5; }
+.cmp th { border-top: 0; font-size: 26px; font-weight: 600; color: var(--soft); }
+.cmp td:first-child { font-weight: 600; width: 36%; }
+.cmp td { color: var(--soft); }
+.cmp .us { background: rgba(0,217,255,.08); color: var(--text); font-weight: 600; }
+.cmp th.us { color: var(--cy); font-size: 28px; letter-spacing: 3px; }
+.cmp .us svg { width: 30px; height: 30px; vertical-align: -6px; margin-inline-end: 10px; color: var(--cy); }
+.ask { display: grid; grid-template-columns: 1fr 1.25fr; gap: 28px; }
+.ask .box { background: var(--panel); border: 1px solid var(--line); border-radius: 26px; padding: 38px 40px; }
+.ask .big { font-size: 76px; font-weight: 700; margin: 14px 0 10px; line-height: 1.3; }
+.ask h3 { font-size: 30px; font-weight: 600; color: var(--soft); }
+.ask .use { display: flex; align-items: center; gap: 20px; font-size: 28px; padding: 17px 0; border-top: 1px solid var(--line); }
+.ask .use:first-of-type { border-top: 0; }
+.ask .use b { flex: 1; font-weight: 600; }
+.ask p { font-size: 26px; color: var(--soft); line-height: 1.7; }
+
+/* feasibility study */
+.assume { font-size: 21px; font-weight: 600; color: var(--or); border: 1.5px solid var(--or); border-radius: 99px; padding: 2px 16px; }
+.fsl .lead { margin-bottom: 26px; max-width: none; }
+.cmp.fs th, .cmp.fs td { padding: 13px 28px; font-size: 25px; }
+.cmp.fs td:first-child { width: 25%; color: var(--text); }
+.cmp .num { direction: ltr; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; width: 17%; }
+.cmp th.num { color: var(--soft); }
+.cmp tr.tot td { background: rgba(0,217,255,.09); color: var(--text); font-weight: 700; font-size: 30px; }
+.cmp tr.tot td.num { color: var(--cy); }
+.scn { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
+.scn .box { background: var(--panel); border: 1px solid var(--line); border-top: 4px solid var(--mute); border-radius: 26px; padding: 26px 32px 28px; }
+.scn .box.mid { border-top-color: var(--cy); background: #0f1a24; }
+.scn .box.hi { border-top-color: var(--ok); }
+.scn h3 { font-size: 34px; font-weight: 700; margin-bottom: 10px; }
+.scn .r { display: flex; justify-content: space-between; gap: 16px; font-size: 25px; color: var(--soft); padding: 10px 0; border-top: 1px solid var(--line); }
+.scn .r b { color: var(--text); font-weight: 600; direction: ltr; white-space: nowrap; }
+.scn .net { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.scn .net span { display: block; font-size: 23px; color: var(--soft); }
+.scn .net b { display: block; font-size: 50px; font-weight: 700; line-height: 1.3; }
+.scn .mid .net b { color: var(--cy); } .scn .hi .net b { color: var(--ok); }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 26px 28px 28px; }
+.kpi b { display: block; font-size: 58px; font-weight: 700; color: var(--cy); line-height: 1.25; direction: ltr; text-align: right; white-space: nowrap; }
+.kpi span { display: block; font-size: 25px; color: var(--text); font-weight: 600; margin-top: 4px; }
+.kpi i { display: block; font-style: normal; font-size: 22px; color: var(--soft); margin-top: 4px; line-height: 1.55; }
+.notes { list-style: none; padding: 0; margin-top: 26px; display: flex; flex-direction: column; gap: 12px; }
+.notes li { font-size: 25px; line-height: 1.6; color: var(--soft); background: var(--panel); border: 1px solid var(--line); border-inline-start: 4px solid var(--or); border-radius: 16px; padding: 14px 24px; }
+.notes li b { color: var(--text); font-weight: 600; }
+
+/* closing */
+.end { flex-direction: column; justify-content: center; text-align: center; gap: 0; }
+.end h2 { font-size: 84px; margin-bottom: 16px; }
+.end .lead { margin-bottom: 50px; }
+.end .phones { gap: 30px; }
+.end .phone { --h: 470px; border-radius: 30px; border-width: 6px; transform: none !important; }
+.end .phone:nth-child(odd) { transform: translateY(26px) !important; }
+
+/* chrome */
+#bar { position: fixed; left: 0; right: 0; bottom: 0; height: 4px; background: #101820; z-index: 5; }
+#bar i { display: block; height: 100%; background: var(--cy); width: 0; transition: width .3s; margin-inline-start: 0; }
+#nav { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; z-index: 6; opacity: 0; transition: opacity .25s; direction: ltr; }
+body:hover #nav { opacity: 1; }
+#nav button { font: inherit; font-size: 15px; color: var(--text); background: rgba(20,28,38,.9); border: 1px solid #2b3643; border-radius: 99px; padding: 8px 18px; cursor: pointer; }
+#nav button:hover { border-color: var(--cy); color: var(--cy); }
+
+@media print {
+  @page { size: 1920px 1080px; margin: 0; }
+  html, body { height: auto; overflow: visible; background: var(--bg); }
+  #stage { position: static; transform: none !important; height: auto; overflow: visible; }
+  .slide { position: relative; inset: auto; width: 1920px; height: 1080px; opacity: 1; visibility: visible; break-after: page; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #bar, #nav { display: none; }
+  .phone { box-shadow: 0 0 0 1.5px #2b3643; }
+}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="bar"><i></i></div>
+<div id="nav">
+  <button id="next" aria-label="التالي">‹ التالي</button>
+  <button id="full" aria-label="ملء الشاشة">ملء الشاشة</button>
+  <button id="pdf" aria-label="حفظ PDF">حفظ PDF</button>
+  <button id="prev" aria-label="السابق">السابق ›</button>
+</div>
+
+<script>
+/* ────────────────────────────────────────────────────────────────
+   محتوى الشرائح — عدّل النصوص والصور من هنا.
+   imgs: أسماء الملفات داخل مجلد app/ (بدون ‎_ar.png).
+   ──────────────────────────────────────────────────────────────── */
+const SLIDES = [
+  { type: 'cover' },
+  { type: 'problem' },
+  { type: 'overview' },
+  { type: 'benefits' },
+
+  { cat: 'البداية', title: 'خدمتان في تطبيق واحد',
+    lead: 'بعد تسجيل الدخول يختار المستخدم ما يحتاجه الآن: تشخيص سيارته أو طلب مساعدة على الطريق، ويمكنه التبديل بينهما في أي وقت.',
+    points: [
+      ['حساب واحد', 'تسجيل دخول بالبريد وكلمة المرور يحفظ مركباتك وسجلّك.'],
+      ['تشخيص السيارة', 'بيانات حية وأكواد أعطال ومقاييس أداء على هاتفك.'],
+      ['المساعدة على الطريق', 'سائقون معتمدون للسحب والبطارية والإطارات والوقود، 24/7.'],
+    ], imgs: ['02_auth_login', '03_mode_selection'] },
+
+  { cat: 'التشخيص', title: 'صحة المركبة لحظة بلحظة',
+    lead: 'درجة صحة من 0 إلى 100 تلخّص حالة السيارة، وتحتها عدّادات حية و22 ضوء تحذير في لوحة واحدة.',
+    points: [
+      ['درجة الصحة العامة', 'رقم واحد يتغيّر مع الأعطال النشطة وقراءات الحساسات.'],
+      ['عدّادات حية', 'الدوران، السرعة، الحرارة، البطارية، الوقود وتعديل الوقود.'],
+      ['أضواء التحذير', '22 مؤشرًا بألوان سليم وتحذير وحرج، مع تمييز غير المتاح.'],
+    ], imgs: ['05_dashboard_connected', '07_dashboard_warning_lights'] },
+
+  { cat: 'التشخيص', title: 'تنبؤ بالأعطال قبل وقوعها',
+    lead: 'يحلّل التطبيق قراءات الرحلات والفحوصات السابقة ليتوقع متى يحتاج كل مكوّن إلى عناية، قبل أن يضيء ضوء التحذير.',
+    points: [
+      ['العمر المتوقع للبطارية', 'يتابع انخفاض جهد الإقلاع ويقدّر المدة المتبقية.'],
+      ['مقارنة بمعتاد سيارتك', 'ينبّه عند خروج الحرارة أو الأداء عن النمط المعتاد.'],
+      ['تذكير في الوقت المناسب', 'إشعار قبل موعد الاستبدال، لا بعد التعطّل.'],
+    ], imgs: ['34_predictive'] },
+
+  { cat: 'التشخيص', title: 'رسم بياني حي للحساسات',
+    lead: 'يرسم التطبيق قراءات الحساسات مباشرة أثناء القيادة، فتظهر العلاقة بينها والخلل الذي لا يكشفه رقم واحد.',
+    points: [
+      ['عدة حساسات معًا', 'الدوران، السرعة، الحرارة، حمل المحرك وتعديل الوقود.'],
+      ['نافذة آخر 3 دقائق', 'رسم متحرك مع القيم الحالية أسفله.'],
+      ['تشخيص أدق', 'يربط العطل بظروف القيادة التي يظهر فيها.'],
+    ], imgs: ['12_live_graph'] },
+
+  { cat: 'الأعطال والحلول', title: 'أكواد الأعطال بلغة مفهومة',
+    lead: 'يقرأ التطبيق الأكواد المؤكدة والمعلّقة، ويشرح كل كود بالعربية مع درجة خطورته وخطوات التعامل معه.',
+    points: [
+      ['أكثر من 5,600 كود', 'وصف بالعربية والإنجليزية مع الفئة ودرجة الخطورة.'],
+      ['لقطة التجميد', 'السرعة والدوران والحرارة لحظة حدوث العطل.'],
+      ['جاهزية الانبعاثات والتقرير', 'حالة كل نظام، وتصدير النتيجة للمشاركة.'],
+    ], imgs: ['08_diagnostic_codes', '09_code_detail', '10_solution'] },
+
+  { cat: 'الأعطال والحلول', title: 'مساعد ذكي يعرف سيارتك',
+    lead: 'اسأل بلغتك العادية، والمساعد يجيب اعتمادًا على أكواد سيارتك وقراءاتها وسجل صيانتها، لا على إجابات عامة.',
+    points: [
+      ['أسباب مرتّبة بالاحتمال', 'من الأرجح إلى الأقل، بناءً على بيانات الفحص الأخير.'],
+      ['تقدير التكلفة والوقت', 'نطاق سعري ومدة الإصلاح قبل زيارة الورشة.'],
+      ['من الإجابة إلى الفعل', 'حجز ورشة أو فتح فيديو الشرح من المحادثة نفسها.'],
+    ], imgs: ['31_ai_assistant'] },
+
+  { cat: 'الأعطال والحلول', title: 'قاموس الأكواد وسجل الفحوصات',
+    lead: 'ابحث عن أي كود حتى دون اتصال بالسيارة، وارجع إلى كل فحص سابق مع قراءة العداد والأكواد التي ظهرت فيه.',
+    points: [
+      ['بحث فوري عن أي كود', 'أدخل الرمز واحصل على وصفه مباشرة.'],
+      ['سجل زمني للفحوصات', 'كل فحص بتاريخه وعدّاده ونتيجته.'],
+      ['تصفية سريعة', 'اعرض الفحوصات السليمة أو التي بها أعطال فقط.'],
+    ], imgs: ['11_dtc_lookup', '14_history'] },
+
+  { cat: 'الأعطال والحلول', title: 'شروحات فيديو لكل عطل',
+    lead: 'مكتبة دروس مرتبطة بأكواد الأعطال، تبيّن مستوى الصعوبة والتكلفة التقريبية والأدوات المطلوبة قبل أن تبدأ.',
+    points: [
+      ['مرتبطة بالكود', 'تصفية حسب رمز العطل والمستوى.'],
+      ['كل ما تحتاجه قبل البدء', 'المدة، التكلفة، الأدوات وقطع الغيار.'],
+      ['شارك خبرتك', 'ارفع شرحك واربطه بالرمز المناسب.'],
+    ], imgs: ['28_video_tutorials', '29_video_player', '30_upload_video'] },
+
+  { cat: 'العناية بالمركبة', title: 'متتبع الصيانة الدورية',
+    lead: 'يتابع التطبيق مواعيد الصيانة حسب قراءة العداد والمدة الزمنية معًا، وينبّه قبل حلول الموعد.',
+    points: [
+      ['بالكيلومترات والأيام', 'لكل بند فترته: زيت، إطارات، فلاتر، فرامل، تبريد.'],
+      ['حالة بالألوان', 'جيد، موعده قريب، أو متأخر — بنظرة واحدة.'],
+      ['تسجيل بضغطة', 'سجّل الصيانة فيُعاد احتساب الموعد التالي.'],
+    ], imgs: ['13_maintenance'] },
+
+  { cat: 'العناية بالمركبة', title: 'حجز الورشة المناسبة للعطل',
+    lead: 'يرشّح التطبيق الورش القريبة المتخصصة في عطل سيارتك، مع التقييم والسعر التقريبي وأقرب موعد متاح.',
+    points: [
+      ['ترتيب حسب العطل', 'الورش المتخصصة في النظام المتعطّل تظهر أولًا.'],
+      ['مقارنة واضحة', 'التقييم، المسافة، السعر وأقرب موعد في بطاقة واحدة.'],
+      ['حجز مباشر', 'الورشة تستلم تقرير الفحص قبل وصولك.'],
+    ], imgs: ['32_workshops'] },
+
+  { cat: 'العناية بالمركبة', title: 'مصاريف المركبة والوقود',
+    lead: 'سجّل تعبئات الوقود والصيانة والمصاريف الأخرى، واعرف كم تكلّفك سيارتك فعلًا كل شهر وكل كيلومتر.',
+    points: [
+      ['إجمالي شهري ومقارنة', 'رسم لستة أشهر يوضّح اتجاه الإنفاق.'],
+      ['معدل الاستهلاك', 'لتر لكل 100 كم وتكلفة الكيلومتر محسوبة تلقائيًا.'],
+      ['مرتبطة بالصيانة', 'كل صيانة مسجّلة تدخل في المصاريف دون إدخال مكرر.'],
+    ], imgs: ['33_expenses'] },
+
+  { cat: 'العناية بالمركبة', title: 'تقرير حالة موثّق للمركبة',
+    lead: 'تقرير يلخّص صحة السيارة وسجل صيانتها في صفحة واحدة، جاهز للمشاركة عند البيع أو الشراء أو مع الورشة.',
+    points: [
+      ['38 نقطة فحص', 'المحرك، ناقل الحركة، الانبعاثات، البطارية والحساسات.'],
+      ['ملف PDF للمشاركة', 'يتضمن بيانات المركبة وقراءة العداد وسجل الصيانة.'],
+      ['قابل للتحقق', 'رمز QR يثبت أن التقرير صادر من فحص فعلي.'],
+    ], imgs: ['35_vehicle_report'] },
+
+  { cat: 'المساعدة على الطريق', accent: 'or', title: 'مساعدة على الطريق بثلاث خطوات',
+    lead: 'اختر الخدمة، حدّد موقعك على الخريطة، وراجع السعر التقديري قبل تأكيد الطلب.',
+    points: [
+      ['ست خدمات', 'سحب، تشغيل وتبديل البطارية، إطارات، وتوصيل وقود.'],
+      ['سعر واضح مسبقًا', 'رسوم الخدمة والمسافة قبل الطلب، والدفع عند الاكتمال.'],
+      ['صور وملاحظات', 'أرفق حتى 5 صور ووصفًا للمشكلة ليستعد السائق.'],
+    ], imgs: ['15_roadside_home', '16_location_picker', '17_price_estimate'] },
+
+  { cat: 'المساعدة على الطريق', accent: 'or', title: 'تتبّع السائق حتى اكتمال الخدمة',
+    lead: 'من لحظة البحث عن أقرب سائق إلى وصوله وإتمام الخدمة، كل مرحلة ظاهرة أمامك.',
+    points: [
+      ['أقرب سائق متاح', 'نطاق البحث وعدد السائقين ومتوسط وقت الوصول.'],
+      ['تتبّع واتصال مباشر', 'بيانات السائق وتقييمه ولوحة مركبته وزر اتصال.'],
+      ['تقييم وسجل', 'قيّم التجربة وارجع إلى طلباتك السابقة.'],
+    ], imgs: ['18_searching_driver', '19_tracking', '20_rating'] },
+
+  { cat: 'المساعدة على الطريق', accent: 'or', title: 'ورشة متنقلة تصلك أينما تعطّلت',
+    lead: 'إذا تعطّلت السيارة ولم يكن السحب ضروريًا، يصلك فنّي بسيارة ورشة مجهّزة ويصلح العطل في مكانك.',
+    points: [
+      ['فنّي يعرف العطل مسبقًا', 'يستلم كود العطل وقراءات السيارة فيحضر القطعة المناسبة.'],
+      ['إصلاح في الموقع', 'بطارية، إشعال، فرامل، سيور، حساسات وزيت دون سحب السيارة.'],
+      ['سعر وضمان واضحان', 'رسوم الزيارة وتقدير الإصلاح قبل الطلب، مع ضمان 30 يومًا.'],
+    ], imgs: ['36_mobile_workshop'] },
+
+  { cat: 'التحكم والأمان', title: 'المفتاح الذكي',
+    lead: 'تحكّم بالسيارة من الهاتف: قفل وفتح الأبواب، تشغيل المحرك، والوصول السريع إلى المكيف وتحديد موقع السيارة.',
+    points: [
+      ['قفل وفتح', 'حالة القفل والمحرك ظاهرة دائمًا.'],
+      ['تشغيل المحرك عن بُعد', 'بعد فتح السيارة، لحماية إضافية.'],
+      ['إجراءات سريعة', 'المكيف وإيجاد السيارة بضغطة.'],
+    ], imgs: ['27_smart_key'] },
+
+  { cat: 'التحكم والأمان', title: 'وضع الوالدين',
+    lead: 'متابعة قيادة أفراد العائلة: الموقع الحالي، السرعة، المسافة ومدة القيادة، مع تنبيه فوري عند تجاوز الحد.',
+    points: [
+      ['تتبّع الموقع', 'موقع السيارة على الخريطة لحظة بلحظة.'],
+      ['حد السرعة', 'حدّد السرعة القصوى واستلم تنبيهًا عند تجاوزها.'],
+      ['ملخص القيادة', 'المسافة، المدة ومتوسط السرعة لكل رحلة.'],
+    ], imgs: ['26_parent_mode'] },
+
+  { cat: 'التحكم والأمان', title: 'كاميرا لوحة القيادة',
+    lead: 'يحوّل التطبيق الهاتف إلى كاميرا طريق تسجّل الرحلة وتحفظ المقاطع المهمة تلقائيًا.',
+    points: [
+      ['تسجيل دائري', 'يستبدل أقدم المقاطع عند امتلاء التخزين.'],
+      ['جودة قابلة للاختيار', '720p أو 1080p HD حسب مساحة الهاتف.'],
+      ['كشف الحوادث', 'يحفظ المقطع تلقائيًا عند التوقف المفاجئ.'],
+    ], imgs: ['25_dash_cam'] },
+
+  { cat: 'الحساب', title: 'حساب واحد، بلغتين',
+    lead: 'ملف شخصي يجمع نشاط المستخدم ومركباته، وإعدادات تتحكم باللغة والوحدات والتنبيهات.',
+    points: [
+      ['عربي وإنجليزي بالكامل', 'كل شاشة وكل وصف عطل باللغتين.'],
+      ['ملف المركبة', 'بيانات السيارة ورقم الهيكل وسجلّها في مكان واحد.'],
+      ['تحكم كامل', 'الإشعارات، الأصوات، الوحدات والخصوصية.'],
+    ], imgs: ['23_profile', '22_settings', '05_dashboard_connected_en'] },
+
+  { type: 'compare' },
+  { type: 'market' },
+  { type: 'fs_capex' },
+  { type: 'fs_opex' },
+  { type: 'fs_scen' },
+  { type: 'fs_sum' },
+  { type: 'end' },
+];
+
+/* ────────────────────────────────────────────────────────────────
+   دراسة الجدوى — الورشة المتنقلة (3 سيارات). كل الأرقام بالريال.
+   capex: من بيانات المشروع. opex وrev: افتراضات — عدّلها هنا
+   وتُعاد كل الحسابات في الشرائح تلقائيًا.
+   ──────────────────────────────────────────────────────────────── */
+const FS = {
+  vans: 3,
+  capex: [
+    ['شراء 3 مركبات', 'سيارات فان تجارية مغلقة (متوسط 90,000 ريال/سيارة)', 270000],
+    ['تجهيز المعدات والأدراج', 'تفصيل خزائن سحّابة + عدد ميكانيكا وكهرباء + أجهزة فحص (45,000 ريال/سيارة)', 135000],
+    ['الهوية والكاميرات', 'تغليف الهوية البصرية + تتبع GPS + كاميرات مراقبة (4,000 ريال/سيارة)', 12000],
+    ['التراخيص والتأمين', 'سجل تجاري، تصاريح بلدي، وتأمين تجاري شامل للمركبات', 15000],
+    ['رأس المال العامل', 'سيولة احتياطية لتغطية مصاريف التشغيل لأول شهرين', 30000],
+  ],
+  opex: [
+    ['رواتب الفنّيين', 'فنّي لكل سيارة (4,500 ريال شامل السكن والتأمين الطبي)', 13500],
+    ['الوقود', '1,200 ريال/سيارة', 3600],
+    ['صيانة المركبات', 'زيوت، إطارات وصيانة دورية (500 ريال/سيارة)', 1500],
+    ['منسّق الطلبات والإدارة', 'استقبال الطلبات، الجدولة والمحاسبة', 4000],
+    ['التسويق', 'إعلانات رقمية وعروض الافتتاح', 3000],
+    ['الاتصالات والأنظمة', 'شرائح بيانات، اشتراك التتبع وبوابة الدفع', 900],
+    ['متفرقات', 'مستهلكات ورشة وطوارئ', 1500],
+  ],
+  rev: { days: 26, labor: 180, partsMargin: 30, variable: 15 },   // لكل زيارة
+  scen: [['متحفّظ', 2, ''], ['متوقّع', 3, 'mid'], ['متفائل', 4, 'hi']],   // زيارات/سيارة/يوم
+};
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const sum = rows => rows.reduce((a, r) => a + r[2], 0);
+const fsCalc = perDay => {
+  const visits = FS.vans * perDay * FS.rev.days;
+  const revenue = visits * (FS.rev.labor + FS.rev.partsMargin);
+  const net = revenue - visits * FS.rev.variable - sum(FS.opex);
+  return { visits, revenue, net, payback: net > 0 ? sum(FS.capex) / net : Infinity };
+};
+
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>';
+const src = n => 'app/' + (/_en$/.test(n) ? n : n + '_ar') + '.png';
+const phone = n => `<div class="phone"><img src="${src(n)}" alt=""></div>`;
+const pad = n => String(n).padStart(2, '0');
+
+function render(s, i) {
+  const foot = `<div class="foot"><b>DOCTOR CODE</b><span>${pad(i + 1)} / ${pad(SLIDES.length)}</span></div>`;
+  if (s.type === 'cover') return `<section class="slide cover">
+    <div class="copy">
+      <div class="brand">DOCTOR CODE</div>
+      <h1>رفيقك الذكي<br><em>لسيارتك</em></h1>
+      <p class="lead">تشخيص احترافي للمركبة من هاتفك، وعناية كاملة بها، ومساعدة على الطريق عند الحاجة — في تطبيق واحد وبالعربية.</p>
+      <div class="stats">
+        <div><b>+5,600</b><span>كود عطل مشروح</span></div>
+        <div><b>22</b><span>ضوء تحذير في لوحة واحدة</span></div>
+        <div><b>6</b><span>خدمات مساعدة على الطريق</span></div>
+      </div>
+    </div>
+    <div class="phones">${phone('15_roadside_home')}${phone('05_dashboard_connected')}</div>${foot}</section>`;
+
+  if (s.type === 'overview') return `<section class="slide over">
+    <div class="eyebrow">نظرة عامة</div>
+    <h2>كل ما تحتاجه سيارتك في مكان واحد</h2>
+    <p class="lead">أربعة محاور تغطي السيارة من أول فحص إلى آخر كيلومتر.</p>
+    <div class="cats">
+      <div class="cat"><h3>التشخيص</h3><p>درجة صحة المركبة</p><p>العدّادات الحية</p><p>أضواء التحذير</p><p>الرسم البياني الحي</p><p>التنبؤ بالأعطال</p></div>
+      <div class="cat"><h3>الأعطال والحلول</h3><p>أكواد الأعطال</p><p>المساعد الذكي</p><p>قاموس الأكواد</p><p>سجل الفحوصات</p><p>شروحات الفيديو</p></div>
+      <div class="cat"><h3>العناية بالمركبة</h3><p>متتبع الصيانة</p><p>حجز الورش</p><p>المصاريف والوقود</p><p>تقرير حالة المركبة</p><p>ملف المركبة</p></div>
+      <div class="cat o"><h3>الطريق والأمان</h3><p>المساعدة على الطريق</p><p>الورشة المتنقلة</p><p>المفتاح الذكي</p><p>وضع الوالدين</p><p>كاميرا لوحة القيادة</p></div>
+    </div>${foot}</section>`;
+
+  const IC = d => `<div class="ic"><svg viewBox="0 0 24 24">${d}</svg></div>`;
+  const CARD = (o, d, t, x, tag) => `<div class="ben ${o}">${IC(d)}<div><h3>${t}</h3><p>${x}</p>${tag ? `<div class="tag">${tag}</div>` : ''}</div></div>`;
+  const PH = t => `<span class="ph">[ ${t} ]</span>`;
+
+  if (s.type === 'problem') return `<section class="slide over or">
+    <div class="eyebrow">المشكلة</div>
+    <h2>صاحب السيارة آخر من يعلم</h2>
+    <p class="lead">السيارة تعرف ما بها، لكن صاحبها لا يملك وسيلة لفهمها.</p>
+    <div class="bens c3">
+      ${CARD('o', '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>', 'ضوء تحذير بلا تفسير', 'يضيء المؤشر في لوحة القيادة ولا يعرف السائق: هل يتوقف فورًا أم يكمل طريقه؟')}
+      ${CARD('o', '<circle cx="12" cy="12" r="9"/><path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.5 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.1 0-2-.4-2.5-1.2M12 6v2M12 16v2"/>', 'تكلفة مجهولة حتى الفاتورة', 'يدخل الورشة دون أن يعرف العطل ولا سعره العادل، فيقبل ما يُقال له.')}
+      ${CARD('o', '<path d="M4 16v-3l2-5.5A2 2 0 0 1 7.9 6h8.2a2 2 0 0 1 1.9 1.5L20 13v3M4 16h16M4 16v2.5M20 16v2.5"/><path d="M9 3l-1 2M15 3l1 2M12 2v2.5"/>', 'عطل مفاجئ على الطريق', 'صيانة منسية أو مؤشر مهمل ينتهي بسيارة متوقفة وبحث عن سطحة في أسوأ وقت.')}
+    </div>${foot}</section>`;
+
+  if (s.type === 'compare') {
+    const Y = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    const R = (a, b, c, d) => `<tr><td>${a}</td><td class="us">${Y}${b}</td><td>${c}</td><td>${d}</td></tr>`;
+    return `<section class="slide over">
+    <div class="eyebrow">المقارنة</div>
+    <h2>ما الذي يميّزنا عن البدائل؟</h2>
+    <p class="lead">جهاز الفحص يعطي رمزًا، والورشة تعطي فاتورة. نحن نغطي ما بينهما.</p>
+    <table class="cmp">
+      <tr><th></th><th class="us">DOCTOR CODE</th><th>جهاز فحص تقليدي</th><th>زيارة الورشة</th></tr>
+      ${R('شرح العطل بالعربية', 'شرح وخطورة وحل', 'رمز فقط', 'شفهيًا')}
+      ${R('متابعة مستمرة وتنبيه مبكر', 'مع كل رحلة', 'عند الفحص فقط', 'عند الزيارة فقط')}
+      ${R('تقدير التكلفة قبل الإصلاح', 'قبل الذهاب', 'لا', 'بعد الفحص')}
+      ${R('صيانة ومصاريف وسجل موثّق', 'في التطبيق', 'لا', 'فواتير ورقية')}
+      ${R('مساعدة وإصلاح في موقعك', 'سحب وورشة متنقلة', 'لا', 'يلزم الوصول إليها')}
+    </table>${foot}</section>`;
+  }
+
+  if (s.type === 'market') return `<section class="slide over">
+    <div class="eyebrow">السوق</div>
+    <h2>لمن نبني هذا التطبيق؟</h2>
+    <p class="lead">أربع شرائح تستخدم المنتج نفسه لأسباب مختلفة.</p>
+    <div class="bens c4">
+      ${CARD('', '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.6-3.6 3.4-5.5 7-5.5s6.4 1.9 7 5.5"/>', 'السائق الفرد', 'يريد أن يفهم سيارته ويتجنب المبالغة في الأسعار.')}
+      ${CARD('', '<circle cx="8.5" cy="8.5" r="3"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M3 19c.5-3 2.6-4.5 5.5-4.5S13.5 16 14 19M15 14.6c2.9-.2 5 1.2 5.5 4.4"/>', 'العائلة', 'أكثر من سيارة وسائق، مع حاجة للمتابعة والأمان.')}
+      ${CARD('o', '<path d="M3 16V7h10v9M13 10h4l3 3v3h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>', 'الشركات والأساطيل', 'تقليل التوقف وتكلفة الصيانة لعشرات المركبات.')}
+      ${CARD('o', '<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3l8.5-8.5zM14.5 6.5l3-3"/>', 'الورش ومقدمو الخدمة', 'عملاء جاهزون يصلون ومعهم تشخيص أولي.')}
+    </div>
+    <div class="strip">
+      <div>عدد المركبات في السوق المستهدف ${PH('العدد')}</div>
+      <div>حجم سوق الصيانة والخدمات سنويًا ${PH('القيمة')}</div>
+      <div>السوق الأول للإطلاق ${PH('الدولة / المدينة')}</div>
+    </div>${foot}</section>`;
+
+  if (s.type === 'benefits') {
+    const I = d => `<div class="ic"><svg viewBox="0 0 24 24">${d}</svg></div>`;
+    const B = (o, d, t, x) => `<div class="ben ${o}">${I(d)}<div><h3>${t}</h3><p>${x}</p></div></div>`;
+    return `<section class="slide over">
+    <div class="eyebrow">لماذا DOCTOR CODE</div>
+    <h2>ماذا يكسب صاحب السيارة؟</h2>
+    <p class="lead">ست فوائد يلمسها المستخدم من أول فحص.</p>
+    <div class="bens">
+      ${B('', '<circle cx="12" cy="12" r="9"/><path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.5 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.1 0-2-.4-2.5-1.2M12 6v2M12 16v2"/>', 'توفير في التكاليف', 'تعرف العطل وتكلفته التقريبية قبل زيارة الورشة، فلا تدفع مقابل تشخيص أو إصلاح لا تحتاجه.')}
+      ${B('', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 'توفير في الوقت', 'فحص كامل من هاتفك خلال دقائق، وحجز أو طلب خدمة دون اتصالات وانتظار.')}
+      ${B('o', '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.2L15.2 10"/>', 'أمان على الطريق', 'تنبيه مبكر قبل تفاقم العطل، ومساعدة وورشة متنقلة تصلك على مدار الساعة.')}
+      ${B('', '<path d="M12 20s-7-4.3-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 2.5C19 15.7 12 20 12 20z"/>', 'عمر أطول للسيارة', 'صيانة في موعدها ومتابعة مستمرة للحساسات تمنع الأعطال الكبيرة.')}
+      ${B('', '<path d="M8 10V8a4 4 0 0 1 8 0v2"/><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M12 14v2"/>', 'راحة بال للعائلة', 'تعرف أين السيارة وكيف تُقاد، وتتحكم بها من هاتفك.')}
+      ${B('o', '<path d="M4 18l5-5 4 4 7-8"/><path d="M15 9h5v5"/>', 'قيمة أعلى عند البيع', 'سجل صيانة موثّق وتقرير حالة يثبت للمشتري وضع السيارة الفعلي.')}
+    </div>${foot}</section>`;
+  }
+
+  if (s.type && s.type.startsWith('fs_')) {
+    const capex = sum(FS.capex), opex = sum(FS.opex);
+    const perVisit = FS.rev.labor + FS.rev.partsMargin;
+    const be = Math.ceil(opex / (perVisit - FS.rev.variable));
+    const months = m => m > 120 ? 'أكثر من 10 سنوات' : m.toFixed(1).replace('.0', '') + ' شهرًا';
+    const rows = list => list.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="num">${fmt(r[2])}</td></tr>`).join('');
+    const head = (eb, tag) => `<div class="eyebrow">دراسة الجدوى · ${eb}${tag ? `<span class="assume">${tag}</span>` : ''}</div>`;
+    const ASSUME = 'افتراضات أولية قابلة للتعديل';
+
+    if (s.type === 'fs_capex') return `<section class="slide over fsl">
+      ${head('الورشة المتنقلة')}
+      <h2>التكاليف التأسيسية</h2>
+      <p class="lead">رأس المال الثابت (CAPEX) لتشغيل ${FS.vans} سيارات ورشة متنقلة.</p>
+      <table class="cmp fs">
+        <tr><th>البند</th><th>التفاصيل والكمية</th><th class="num">التكلفة (ريال)</th></tr>
+        ${rows(FS.capex)}
+        <tr class="tot"><td>الإجمالي</td><td></td><td class="num">${fmt(capex)}</td></tr>
+      </table>${foot}</section>`;
+
+    if (s.type === 'fs_opex') return `<section class="slide over fsl">
+      ${head('المصاريف التشغيلية', ASSUME)}
+      <h2>المصاريف التشغيلية الشهرية</h2>
+      <p class="lead">تكاليف ثابتة شهرية (OPEX) لتشغيل ${FS.vans} سيارات.</p>
+      <table class="cmp fs">
+        <tr><th>البند</th><th>التفاصيل</th><th class="num">شهريًا (ريال)</th></tr>
+        ${rows(FS.opex)}
+        <tr class="tot"><td>الإجمالي الشهري</td><td></td><td class="num">${fmt(opex)}</td></tr>
+      </table>${foot}</section>`;
+
+    if (s.type === 'fs_scen') return `<section class="slide over fsl">
+      ${head('الإيرادات', ASSUME)}
+      <h2>ثلاثة سيناريوهات للإيراد الشهري</h2>
+      <p class="lead">${FS.rev.days} يوم عمل شهريًا، ومتوسط دخل الزيارة ${perVisit} ريالًا (${FS.rev.labor} أجرة وزيارة + ${FS.rev.partsMargin} هامش قطع غيار)، وتكلفة متغيرة ${FS.rev.variable} ريالًا للزيارة.</p>
+      <div class="scn">${FS.scen.map(([name, perDay, cls]) => { const c = fsCalc(perDay); return `
+        <div class="box ${cls}"><h3>${name}</h3>
+          <div class="r"><span>زيارات لكل سيارة يوميًا</span><b>${perDay}</b></div>
+          <div class="r"><span>إجمالي الزيارات شهريًا</span><b>${fmt(c.visits)}</b></div>
+          <div class="r"><span>الإيراد الشهري</span><b>${fmt(c.revenue)}</b></div>
+          <div class="r"><span>المصاريف الشهرية</span><b>${fmt(c.revenue - c.net)}</b></div>
+          <div class="net"><span>صافي الربح الشهري</span><b>${fmt(c.net)} ريال</b></div>
+          <div class="r" style="margin-top:10px"><span>استرداد رأس المال</span><b style="direction:rtl">${months(c.payback)}</b></div>
+        </div>`; }).join('')}
+      </div>${foot}</section>`;
+
+    const base = fsCalc(FS.scen[1][1]);
+    const wc = FS.capex[FS.capex.length - 1][2];
+    return `<section class="slide over fsl">
+      ${head('الخلاصة', ASSUME)}
+      <h2>خلاصة الجدوى</h2>
+      <p class="lead">المؤشرات الرئيسية وفق السيناريو المتوقّع (${FS.scen[1][1]} زيارات لكل سيارة يوميًا).</p>
+      <div class="kpis">
+        <div class="kpi"><b>${fmt(capex)}</b><span>إجمالي الاستثمار (ريال)</span><i>شاملًا رأس المال العامل</i></div>
+        <div class="kpi"><b>${fmt(base.net)}</b><span>صافي الربح الشهري (ريال)</span><i>إيراد ${fmt(base.revenue)} − مصاريف ${fmt(base.revenue - base.net)}</i></div>
+        <div class="kpi"><b>${be}</b><span>نقطة التعادل (زيارة/شهر)</span><i>نحو ${(be / FS.vans / FS.rev.days).toFixed(1)} زيارة لكل سيارة يوميًا</i></div>
+        <div class="kpi"><b>${base.payback.toFixed(0)}</b><span>أشهر لاسترداد رأس المال</span><i>عائد سنوي ${(base.net * 12 / capex * 100).toFixed(0)}% على الاستثمار</i></div>
+      </div>
+      <ul class="notes">
+        <li><b>حساسية عالية لعدد الزيارات:</b> عند زيارتين يوميًا لكل سيارة يكاد المشروع لا يغطي مصاريفه، فحجم الطلب هو العامل الحاسم.</li>
+        <li><b>رأس المال العامل:</b> ${fmt(wc)} ريال تغطي نحو ${(wc / opex).toFixed(1)} شهر من المصاريف المفترضة (${fmt(opex)} شهريًا)، لا شهرين.</li>
+        <li><b>غير محتسب:</b> إهلاك المركبات، الزكاة والضريبة، وفترة بناء الطلب في الأشهر الأولى.</li>
+      </ul>${foot}</section>`;
+  }
+
+  if (s.type === 'end') return `<section class="slide end">
+    <div class="brand" style="text-align:center">DOCTOR CODE</div>
+    <h2>سيارتك تتكلم، ونحن نترجم</h2>
+    <p class="lead">تشخيص، عناية، ومساعدة على الطريق — في تطبيق واحد.</p>
+    <div class="phones">${['05_dashboard_connected', '31_ai_assistant', '08_diagnostic_codes', '32_workshops', '15_roadside_home', '34_predictive', '13_maintenance'].map(phone).join('')}</div>${foot}</section>`;
+
+  return `<section class="slide n${s.imgs.length} ${s.accent || ''}">
+    <div class="copy">
+      <div class="eyebrow"><i>${pad(i + 1)}</i>${s.cat}</div>
+      <h2>${s.title}</h2>
+      <p class="lead">${s.lead}</p>
+      <ul class="points">${s.points.map(p => `<li>${CHECK}<div><b>${p[0]}</b><span>${p[1]}</span></div></li>`).join('')}</ul>
+    </div>
+    <div class="phones">${s.imgs.map(phone).join('')}</div>${foot}</section>`;
+}
+
+const stage = document.getElementById('stage');
+stage.innerHTML = SLIDES.map(render).join('');
+const slides = [...stage.children];
+let cur = 0;
+
+function go(n) {
+  cur = Math.max(0, Math.min(slides.length - 1, n));
+  slides.forEach((el, i) => el.classList.toggle('active', i === cur));
+  document.querySelector('#bar i').style.width = ((cur + 1) / slides.length * 100) + '%';
+  history.replaceState(null, '', '#' + (cur + 1));
+}
+function fit() {
+  const k = Math.min(innerWidth / 1920, innerHeight / 1080);
+  stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+}
+addEventListener('resize', fit);
+addEventListener('keydown', e => {
+  if (['ArrowLeft', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+  else if (['ArrowRight', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(slides.length - 1);
+  else if (e.key === 'f' || e.key === 'F') toggleFull();
+});
+stage.addEventListener('click', e => go(cur + (e.clientX < innerWidth / 2 ? 1 : -1)));
+let tx = null;
+addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
+addEventListener('touchend', e => { if (tx === null) return; const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 50) go(cur + (d > 0 ? 1 : -1)); tx = null; });
+function toggleFull() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+document.getElementById('next').onclick = () => go(cur + 1);
+document.getElementById('prev').onclick = () => go(cur - 1);
+document.getElementById('full').onclick = toggleFull;
+document.getElementById('pdf').onclick = () => print();
+
+fit();
+go((parseInt(location.hash.slice(1), 10) || 1) - 1);
+setTimeout(() => stage.classList.add('ready'), 100);
+</script>
+</body>
+</html>

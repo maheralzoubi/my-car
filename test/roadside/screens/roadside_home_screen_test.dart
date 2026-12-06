@@ -60,7 +60,7 @@ void main() {
       expect(tester.getCenter(find.byIcon(Icons.car_repair)).dx,
           greaterThan(tester.getCenter(title).dx));
       // The first card of the grid starts on the right-hand side.
-      final first = find.text(ServiceType.values.first.label);
+      final first = find.text('سحب بسطحة'); // ServiceType.values.first
       expect(tester.getCenter(first).dx, greaterThan(kPhoneSize.width / 2));
     });
   });
@@ -156,6 +156,23 @@ void main() {
       expect(find.byType(RequestHistoryScreen), findsOneWidget);
       expect(find.text('Olaya St, Riyadh'), findsOneWidget);
       expect(find.text('Completed'), findsOneWidget);
+    });
+
+    testWidgets('Arabic: a history entry is translated and fits a small phone',
+        (tester) async {
+      repo.history = [
+        sampleRequest(status: RequestStatus.completed),
+        sampleRequest(status: RequestStatus.cancelled),
+      ];
+      await pumpHome(tester, locale: kAr);
+
+      await tester.tap(find.byIcon(Icons.history_rounded));
+      await settle(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('سجل الطلبات'), findsOneWidget);
+      expect(find.text('مكتمل'), findsOneWidget);
+      expect(find.text('ملغى'), findsOneWidget);
     });
 
     testWidgets('history shows the empty state in Arabic', (tester) async {

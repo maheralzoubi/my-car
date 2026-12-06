@@ -1,0 +1,1063 @@
+// Manufacturer-specific diagnostics: UDS parsing, maker profiles, and the
+// adapter's per-module sessions against the simulated ELM327 — plus the
+// "this car has no such reading" set of the live poll.
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:mycar/core/services/obd_adapter.dart';
+import 'package:mycar/core/services/obd_modules.dart';
+import 'package:mycar/core/services/obd_service.dart' show OBDLog, OBDService;
+
+import 'helpers/elm327_sim.dart';
+import 'helpers/fake_obd_adapter.dart';
+
+const _noCodes = {'03': '43 00', '07': '47 00'};
+
+/// Toyota on CAN 11/500 with an ABS module holding two faults (one
+/// confirmed, one only pending), a clean airbag module, and no EPS module.
+SimCar toyota({Map<String, SimModule>? modules}) => SimCar(
+  protocol: '6',
+  responses: {
+    '0100': '41 00 08 18 00 00', // 05, 0C, 0D
+    '010C': '41 0C 0B B8',
+    '010D': '41 0D 00',
+    '0105': '41 05 5A',
+    ..._noCodes,
+  },
+  modules: modules ??
+      const {
+        // 59 02 FF + C0035-11 (2F: confirmed) + C1201-00 (04: pending).
+        '7B0': SimModule('7B8', {
+          '19020D': '00B\n0: 59 02 FF 40 35 11\n1: 2F 52 01 00 04 00 00',
+        }),
+        '780': SimModule('788', {'19020D': '59 02 FF'}),
+      },
+);
+
+void main() {
+  group('Uds', () {
+    test('no stored faults → empty list', () {
+      expect(Uds.parseDtcs('5902FF'), isEmpty);
+    });
+
+    test('confirmed and pending records; P / C / B / U letters', () {
+      expect(
+        Uds.parseDtcs('5902FF' '4035112F' '90010004' '01710008' 'C1000001'),
+        ['C0035', '~B1001', 'P0171', '~U0100'],
+      );
+    });
+
+    test('records differing only in the failure-type byte are one code, '
+        'confirmed if any of them is', () {
+      expect(Uds.parseDtcs('5902FF' '40351104' '40351308'), ['C0035']);
+    });
+
+    test('zero padding is not a code; other payloads are not this response',
+        () {
+      expect(Uds.parseDtcs('5902FF' '4035112F' '00000000'), ['C0035']);
+      expect(Uds.parseDtcs('7F1911'), isNull);
+      // First frame of a longer answer: not "no faults".
+      expect(Uds.parseDtcs('5902FF480A12'), isNull);
+      expect(Uds.parseDtcs('5902FF480A'), isNull);
+      expect(Uds.parseDtcs('4300'), isNull);
+    });
+
+    test('negative responses; "response pending" is not a refusal', () {
+      expect(Uds.negativeCode('7F1911', 0x19), 0x11);
+      expect(Uds.negativeCode('7F1978', 0x19), isNull);
+      expect(Uds.negativeCode('7F2231', 0x19), isNull);
+      expect(Uds.negativeCode('5902FF', 0x19), isNull);
+    });
+
+    test('ReadDataByIdentifier request and data', () {
+      expect(Uds.readDidRequest(Uds.didVin), '22F190');
+      expect(Uds.didData('62F1904A54', 0xF190), [0x4A, 0x54]);
+      expect(Uds.didData('62F18C4A54', 0xF190), isNull);
+      expect(Uds.didData('7F2231', 0xF190), isNull);
+    });
+  });
+
+  group('VehicleProfile.forVin', () {
+    test('picks the maker from the VIN', () {
+      expect(VehicleProfile.forVin('JTDKN3DU0A0123456'), VehicleProfile.toyota);
+      expect(VehicleProfile.forVin('JTHBK1GG0D2000001'), VehicleProfile.toyota);
+      expect(
+        VehicleProfile.forVin('KMHD84LF0HU000001'),
+        VehicleProfile.hyundaiKia,
+      );
+      expect(
+        VehicleProfile.forVin('KNAFK4A60E5000001'),
+        VehicleProfile.hyundaiKia,
+      );
+      expect(VehicleProfile.forVin('1FAHP2F80GG000001'), VehicleProfile.ford);
+      expect(VehicleProfile.forVin('JN1AZ4EH0FM000001'), VehicleProfile.nissan);
+      // 2014 640i Gran Coupé.
+      expect(VehicleProfile.forVin('WBA6A0C50ED000001'), VehicleProfile.bmw);
+    });
+
+    test('no profile → null', () {
+      expect(VehicleProfile.forVin(null), isNull);
+      expect(VehicleProfile.forVin('JTDKN3DU0A01234'), isNull); // too short
+      expect(VehicleProfile.forVin('LS5A3DKE0NA000001'), isNull); // Changan
+    });
+
+    test('every address is an 11-bit CAN ID, none of them an OBD-II one', () {
+      for (final p in VehicleProfile.all) {
+        for (final a in p.modules.values) {
+          for (final id in [a.request, a.response]) {
+            expect(id, inInclusiveRange(0x600, 0x7FF), reason: p.id);
+            expect(id == 0x7DF || (id >= 0x7E0 && id <= 0x7EF), isFalse);
+          }
+          expect(a.requestHex, hasLength(3));
+          expect(a.extendedAddress != null, p == VehicleProfile.bmw);
+        }
+      }
+    });
+  });
+
+  // Every module session holds the ELM's own receive timer open and hands
+  // it back, around whatever it came to ask.
+  const held = ['ATAL', 'ATAT0', 'ATSTFF'];
+  const released = ['ATAT1', 'ATST00'];
+
+  group('scanModules', () {
+    test('asks each module on its own address, then restores OBD addressing',
+        () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.toyota),
+        );
+
+        expect(rig.commandsAfter(skip), [
+          ...held,
+          'ATSH7B0', 'ATCRA7B8', '19020D',
+          'ATSH780', 'ATCRA788', '19020D',
+          'ATSH7A1', 'ATCRA7A9', '19020D',
+          'ATAR', 'ATSH7DF',
+          ...released,
+        ]);
+        expect(results.map((r) => r.module), [
+          VehicleModule.abs,
+          VehicleModule.airbag,
+          VehicleModule.steering,
+        ]);
+        expect(results[0].status, ModuleScanStatus.read);
+        expect(results[0].dtcs, ['C0035', '~C1201']);
+        expect(results[1].status, ModuleScanStatus.read);
+        expect(results[1].dtcs, isEmpty);
+        expect(results[2].status, ModuleScanStatus.noReply);
+        expect(results[2].wasRead, isFalse);
+
+        // The exchange is kept apart from the ring buffer polling fills.
+        final raw = OBDLog.instance.pinned['Module session (raw)']!.join('\n');
+        expect(raw, contains('TX ATSH7B0'));
+        expect(raw, contains('TX ATSH7DF'));
+        expect(OBDLog.instance.dump(), contains('== Module session (raw) =='));
+
+        // The standard scan still reaches the engine ECU afterwards.
+        expect(rig.elm.header, '7DF');
+        expect(rig.elm.receiveFilter, isNull);
+        expect(rig.drive(rig.adapter.getDtcs()), isEmpty);
+        rig.adapter.startLiveData();
+        OBDLiveData? frame;
+        final sub = rig.adapter.liveDataStream.listen((d) => frame = d);
+        rig.async.elapse(const Duration(seconds: 5));
+        expect(frame?.rpm, 750);
+        rig.adapter.stopLiveData();
+        rig.async.elapse(const Duration(seconds: 5));
+        sub.cancel();
+      });
+    });
+
+    test('BMW F-series (2014 640i): extended addressing through 6F1, BMW '
+        'fault numbers, everything undone afterwards', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {
+          '0100': '41 00 08 18 00 00',
+          '010C': '41 0C 0B B8',
+          ..._noCodes,
+        },
+        modules: const {
+          // DSC: 480A12 confirmed + D35BFF pending (multi-frame).
+          '6F1/29': SimModule('629', {
+            '19020D': '59 02 FF 48 0A 12 2F D3 5B FF 04',
+          }),
+          // ACSM: clean.
+          '6F1/01': SimModule('601', {'19020D': '59 02 FF'}),
+          // KOMBI answers, EPS (30) is absent.
+          '6F1/60': SimModule('660', {'19020D': '7F 19 31'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(rig.adapter.scanModules(VehicleProfile.bmw));
+
+        List<String> setup(String ecu, [String request = '19020D']) => [
+          'ATSH6F1', 'ATCRA6$ecu', 'ATCEA$ecu',
+          'ATFCSH6F1', 'ATFCSD${ecu}300000', 'ATFCSM1', 'ATH1', request,
+        ];
+        expect(rig.commandsAfter(skip), [
+          ...held,
+          ...setup('29'), ...setup('01'), ...setup('30'), ...setup('60'),
+          // KOMBI refused 0x19: it is asked once more in an extended
+          // session, which it does not grant either.
+          ...setup('60', '1003'),
+          ...setup('40'),
+          'ATH0', 'ATFCSM0', 'ATCEA', 'ATAR', 'ATSH7DF',
+          ...released,
+        ]);
+
+        final byModule = {for (final r in results) r.module: r};
+        expect(byModule[VehicleModule.abs]!.dtcs, ['480A12', '~D35BFF']);
+        expect(byModule[VehicleModule.airbag]!.status, ModuleScanStatus.read);
+        expect(byModule[VehicleModule.airbag]!.dtcs, isEmpty);
+        expect(
+          byModule[VehicleModule.steering]!.status,
+          ModuleScanStatus.noReply,
+        );
+        expect(
+          byModule[VehicleModule.cluster]!.status,
+          ModuleScanStatus.refused,
+        );
+
+        expect(rig.elm.extendedAddress, isNull);
+        expect(rig.elm.fcUser, isFalse);
+        expect(rig.elm.headers, isFalse);
+        expect(rig.drive(rig.adapter.getDtcs()), isEmpty);
+      });
+    });
+
+    test('a module that refuses 0x19 in the default session is read again '
+        'inside an extended one, then handed back to the default', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          // ACSM (airbag): locked in the default session — exactly what a
+          // real BMW does while DSC answers straight away.
+          '6F1/01': SimModule(
+            '601',
+            {
+              '19020D': '7F 19 7F', // serviceNotSupportedInActiveSession
+              '1003': '50 03 00 32 01 F4',
+              '1001': '50 01',
+            },
+            inExtendedSession: {'19020D': '59 02 FF 93 0A 12 08'},
+          ),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.bmw),
+        );
+        final airbag = results.firstWhere(
+          (r) => r.module == VehicleModule.airbag,
+        );
+        expect(airbag.status, ModuleScanStatus.read);
+        expect(airbag.dtcs, ['930A12']);
+        // DSC (29) is absent here, then ACSM (01) is asked, escalated,
+        // re-asked and closed again, then EPS (30), KOMBI (60) and CAS (40).
+        expect(rig.commandsAfter(skip).where((c) => !c.startsWith('AT')), [
+          '19020D', // DSC 29
+          '19020D', '1003', '19020D', '1001', // ACSM 01
+          '19020D', '19020D', '19020D', // EPS 30, KOMBI 60, CAS 40
+        ]);
+      });
+    });
+
+    test('a module still refusing inside an extended session stays '
+        '"refused", never fault-free', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '6F1/01': SimModule('601', {
+            '19020D': '7F 19 33', // securityAccessDenied, in both sessions
+            '1003': '50 03 00 32 01 F4',
+            '1001': '50 01',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.bmw),
+        );
+        final airbag = results.firstWhere(
+          (r) => r.module == VehicleModule.airbag,
+        );
+        expect(airbag.status, ModuleScanStatus.refused);
+        expect(airbag.dtcs, isEmpty);
+      });
+    });
+
+    test('a module too slow for the ELM default timer is still read: the '
+        'session holds the timer open, then gives it back', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          // ACSM behind the gateway: silent at the default ~200 ms.
+          '6F1/01': SimModule(
+            '601',
+            {'19020D': '59 02 FF 93 0A 12 08'},
+            needsLongTimeout: true,
+          ),
+        },
+      );
+      sim(car, (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.bmw),
+        );
+        final airbag = results.firstWhere(
+          (r) => r.module == VehicleModule.airbag,
+        );
+        expect(airbag.status, ModuleScanStatus.read);
+        expect(airbag.dtcs, ['930A12']);
+        // Live polling must not inherit the slow timing.
+        expect(rig.elm.adaptiveTiming, isTrue);
+        expect(rig.elm.timeoutSetting, 0x32);
+        expect(rig.elm.allowLong, isTrue);
+      });
+    });
+
+    test('an unread module carries the address asked and the answer, so a '
+        'wrong address is told apart from a refusal', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          // ACSM is there and refusing; DSC is not at this address at all.
+          '6F1/01': SimModule('601', {'19020D': '7F 19 33'}),
+        },
+      );
+      sim(car, (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.bmw),
+        );
+        final byModule = {for (final r in results) r.module: r};
+        expect(
+          byModule[VehicleModule.airbag]!.detail,
+          '6F1/01 → 7F 19 33 securityAccessDenied',
+        );
+        expect(byModule[VehicleModule.abs]!.detail, '6F1/29 → no reply');
+        // A module that was read has nothing to explain.
+        expect(byModule[VehicleModule.airbag]!.status,
+            ModuleScanStatus.refused);
+      });
+    });
+
+    test('a long answer cut off after its first frame is never "read, no '
+        'faults" — normal and extended addressing', () {
+      sim(toyota(), (rig) {
+        rig.elm.losesConsecutiveFrames = true;
+        final r = rig.drive(rig.adapter.scanModules(VehicleProfile.toyota));
+        expect(r[0].module, VehicleModule.abs);
+        expect(r[0].status, ModuleScanStatus.noReply);
+        expect(r[0].wasRead, isFalse);
+      });
+      final bmw = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          '6F1/01': SimModule('601', {
+            '19020D': '59 02 FF 93 0A 12 2F D3 5B FF 04',
+          }),
+        },
+      );
+      sim(bmw, (rig) {
+        rig.elm.losesConsecutiveFrames = true;
+        final r = rig.drive(rig.adapter.scanModules(VehicleProfile.bmw));
+        final airbag = r.firstWhere((m) => m.module == VehicleModule.airbag);
+        expect(airbag.status, ModuleScanStatus.noReply);
+      });
+    });
+
+    test('a module that refuses service 19 is "refused", not fault-free', () {
+      final car = toyota(modules: const {
+        '7B0': SimModule('7B8', {'19020D': '7F 19 11'}),
+      });
+      sim(car, (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.toyota),
+        );
+        expect(results[0].status, ModuleScanStatus.refused);
+        expect(results[0].wasRead, isFalse);
+        expect(results[0].dtcs, isEmpty);
+      });
+    });
+
+    test('clone without ATSH: nothing is reported and nothing is changed', () {
+      sim(toyota(), supportsModuleAddressing: false, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.toyota),
+        );
+        expect(results, isEmpty);
+        expect(rig.commandsAfter(skip), [...held, 'ATSH7B0', ...released]);
+        expect(rig.drive(rig.adapter.getDtcs()), isEmpty);
+      });
+    });
+
+    test('K-line car (found by the auto search): no module addressing', () {
+      final car = SimCar(
+        protocol: '3',
+        wrongProtocolReply: 'CAN ERROR',
+        responses: const {'0100': '41 00 08 18 00 00'},
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.toyota),
+        );
+        expect(results, isEmpty);
+        expect(rig.commandsAfter(skip), ['ATDPN']);
+      });
+    });
+
+    test('live polling is held off for the whole module session', () {
+      sim(toyota(), (rig) {
+        rig.adapter.startLiveData();
+        rig.async.elapse(const Duration(milliseconds: 2990));
+        final skip = rig.elm.commands.length;
+        final scan = rig.adapter.scanModules(VehicleProfile.toyota);
+        rig.drive(scan);
+        final cmds = rig.commandsAfter(skip);
+        final first = cmds.indexOf('ATSH7B0');
+        final last = cmds.indexOf('ATSH7DF');
+        expect(first, isNot(-1));
+        expect(
+          cmds.sublist(first, last).where((c) => c.startsWith('01')),
+          isEmpty,
+          reason: 'no OBD PID may be sent to a module',
+        );
+        rig.adapter.stopLiveData();
+        rig.async.elapse(const Duration(seconds: 5));
+      });
+    });
+
+    test('not connected → empty, no commands', () {
+      sim(toyota(), connect: false, (rig) {
+        expect(
+          rig.drive(rig.adapter.scanModules(VehicleProfile.toyota)),
+          isEmpty,
+        );
+        expect(rig.elm.commands, isEmpty);
+      });
+    });
+  });
+
+  group('setCentralLocking', () {
+    SimCar jbbf(Map<String, String> responses, {Map<String, String>? open}) =>
+        SimCar(
+          protocol: '6',
+          responses: const {'0100': '41 00 08 18 00 00'},
+          modules: {
+            // JBBF on diagnostic address 0x00: answers on 600.
+            '6F1/00': SimModule('600', responses, inExtendedSession: open),
+          },
+        );
+
+    test('unlock writes 2E DA88 04 to the JBBF and reports done', () {
+      sim(jbbf({'2EDA880004': '6E DA 88'}), (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: false),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(r.ok, isTrue);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['2EDA880004'],
+        );
+        // Addressed as a BMW module, and put back afterwards.
+        expect(rig.commandsAfter(skip), contains('ATCEA00'));
+        expect(rig.elm.extendedAddress, isNull);
+      });
+    });
+
+    test('lock writes the lock action instead', () {
+      sim(jbbf({'2EDA880001': '6E DA 88'}), (rig) {
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: true),
+        );
+        expect(r.status, CommandStatus.done);
+      });
+    });
+
+    test('a refusal in the default session is retried in an extended one', () {
+      final car = jbbf(
+        {
+          '2EDA880004': '7F 2E 7F', // serviceNotSupportedInActiveSession
+          '1003': '50 03 00 32 01 F4',
+          '1001': '50 01',
+        },
+        open: {'2EDA880004': '6E DA 88'},
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: false),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(rig.commandsAfter(skip).where((c) => !c.startsWith('AT')), [
+          '2EDA880004', '1003', '2EDA880004', '1001',
+        ]);
+      });
+    });
+
+    test('a one-byte action refused with 7F 2E 13 is retried one byte '
+        'narrower — the real F13 answer', () {
+      final car = jbbf({
+        // The car's own refusal: it wants the other width.
+        '2EDA880004': '7F 2E 13',
+        '2EDA8804': '6E DA 88',
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: false),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['2EDA880004', '2EDA8804'],
+        );
+      });
+    });
+
+    test('a module that keeps refusing is reported, never as success', () {
+      final car = jbbf({
+        '2EDA880004': '7F 2E 33', // securityAccessDenied in both sessions
+        '1003': '50 03 00 32 01 F4',
+        '1001': '50 01',
+      });
+      sim(car, (rig) {
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: false),
+        );
+        expect(r.status, CommandStatus.refused);
+        expect(r.ok, isFalse);
+        expect(r.detail, '6F1/00 → 7F 2E 33 securityAccessDenied');
+      });
+    });
+
+    test('a silent JBBF is "no reply", not a lock', () {
+      sim(jbbf(const {}), (rig) {
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: true),
+        );
+        expect(r.status, CommandStatus.noReply);
+        expect(r.detail, '6F1/00 → no reply');
+      });
+    });
+
+    test('a maker with no known command is "unsupported" and sends nothing',
+        () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.toyota, lock: true),
+        );
+        expect(r.status, CommandStatus.unsupported);
+        expect(rig.commandsAfter(skip), isEmpty);
+      });
+    });
+
+    test('a clone that cannot address modules is "unreachable"', () {
+      sim(jbbf({'2EDA880004': '6E DA 88'}), supportsModuleAddressing: false, (
+        rig,
+      ) {
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.bmw, lock: false),
+        );
+        expect(r.status, CommandStatus.unreachable);
+        expect(r.ok, isFalse);
+      });
+    });
+  });
+
+  group('readLockStatus', () {
+    test('ZV_GESAMT decodes one byte per lock; "secured" counts as shut', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          // driver locked, passenger UNLOCKED, rears secured, tailgate
+          // locked, rear screen an undefined value.
+          '6F1/00': SimModule('600', {
+            '22DA87': '62 DA 87 01 00 02 02 01 7A',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final locks = rig.drive(
+          rig.adapter.readLockStatus(VehicleProfile.bmw),
+        );
+        expect(locks, {
+          CarLock.driver: DoorLock.locked,
+          CarLock.passenger: DoorLock.unlocked,
+          CarLock.driverRear: DoorLock.secured,
+          CarLock.passengerRear: DoorLock.secured,
+          CarLock.tailgate: DoorLock.locked,
+          CarLock.rearScreen: DoorLock.unknown,
+        });
+        expect(locks![CarLock.driverRear]!.isShut, isTrue);
+        // An unreadable lock is never "shut".
+        expect(locks[CarLock.rearScreen]!.isShut, isFalse);
+      });
+    });
+
+    test('a short or missing answer is null, not "all unlocked"', () {
+      final short = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          '6F1/00': SimModule('600', {'22DA87': '62 DA 87 01 00'}),
+        },
+      );
+      sim(short, (rig) {
+        expect(rig.drive(rig.adapter.readLockStatus(VehicleProfile.bmw)),
+            isNull);
+      });
+      final silent = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {'6F1/00': SimModule('600', {})},
+      );
+      sim(silent, (rig) {
+        expect(rig.drive(rig.adapter.readLockStatus(VehicleProfile.bmw)),
+            isNull);
+      });
+    });
+
+    test('a maker with no lock status read returns null without asking', () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        expect(rig.drive(rig.adapter.readLockStatus(VehicleProfile.toyota)),
+            isNull);
+        expect(rig.commandsAfter(skip), isEmpty);
+      });
+    });
+  });
+
+  group('runAction: windows', () {
+    test('opening the windows is a RoutineControl start, not a write', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          '6F1/00': SimModule('600', {
+            '3101A17840010032': '71 01 A1 78',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.runAction(VehicleProfile.bmw, CarAction.windowsOpen),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['3101A17840010032'], // all windows (0x40), open (0x01), 5 s
+        );
+      });
+    });
+
+    test('closing sends the close action, and a refusal is reported with '
+        'the routine service in the detail', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          '6F1/00': SimModule('600', {'3101A17840020032': '7F 31 22'}),
+        },
+      );
+      sim(car, (rig) {
+        final r = rig.drive(
+          rig.adapter.runAction(VehicleProfile.bmw, CarAction.windowsClose),
+        );
+        expect(r.status, CommandStatus.refused);
+        expect(r.detail, '6F1/00 → 7F 31 22 conditionsNotCorrect');
+      });
+    });
+  });
+
+  group('runAction: comfort', () {
+    SimCar jbbfOnly(Map<String, String> responses) => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00'},
+      modules: {'6F1/00': SimModule('600', responses)},
+    );
+
+    test('wipers, wheel heater and seat heater each send their own '
+        'documented payload', () {
+      final car = jbbfOnly(const {
+        '2ED35D00010003': '6E D3 5D',
+        '2ED074FF': '6E D0 74',
+        '2ED72A0200C8': '6E D7 2A',
+      });
+      sim(car, (rig) {
+        for (final action in [
+          CarAction.wipersFront,
+          CarAction.steeringWheelHeater,
+          CarAction.seatHeaterPassenger,
+        ]) {
+          expect(
+            rig.drive(rig.adapter.runAction(VehicleProfile.bmw, action)).status,
+            CommandStatus.done,
+            reason: action.name,
+          );
+        }
+      });
+    });
+
+    test('the argless routines go out as a bare 31 01 + routine id', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          '6F1/72': SimModule('672', {'3101A322': '71 01 A3 22'}),
+          '6F1/78': SimModule('678', {
+            '3101A880': '71 01 A8 80',
+            '3101A11A': '71 01 A1 1A',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        for (final action in [
+          CarAction.mirrorSelfTest,
+          CarAction.parkingHeaterOn,
+          CarAction.parkingHeaterOff,
+        ]) {
+          expect(
+            rig.drive(rig.adapter.runAction(VehicleProfile.bmw, action)).status,
+            CommandStatus.done,
+            reason: action.name,
+          );
+        }
+        expect(rig.commandsAfter(skip).where((c) => !c.startsWith('AT')), [
+          '3101A322', '3101A880', '3101A11A',
+        ]);
+      });
+    });
+
+    test('the interior light goes through the lamp function, not the '
+        'permanently-off flag', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          '6F1/72': SimModule('672', {'2ED542001000FF': '6E D5 42'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.runAction(VehicleProfile.bmw, CarAction.interiorLight),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['2ED542001000FF'], // element 0x10 = Innenlicht
+        );
+      });
+    });
+
+    test('an action this maker has no command for sends nothing', () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.runAction(VehicleProfile.toyota, CarAction.windowsOpen),
+        );
+        expect(r.status, CommandStatus.unsupported);
+        expect(rig.commandsAfter(skip), isEmpty);
+      });
+    });
+  });
+
+  group('readServiceData', () {
+    test('reads every identifier the cluster answers, raw, and skips the '
+        'ones it does not implement', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {
+          // KOMBI on 0x60: CBS block answers, 0x1003 does not.
+          '6F1/60': SimModule('660', {
+            // 62 10 01 then: count=2, then two records starting with the
+            // known item codes 01 (oil) and 02 (front pads).
+            '221001': '62 10 01 02 01 64 00 0F 3F 0B B8 01 FF FF 00 00 '
+                '02 5A 00 0F 3F 05 DC 01 FF FF 00 00',
+            '22D10D': '62 D1 0D 00 01 E2 40',
+            '22D10A': '62 D1 0A 14',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final data = rig.drive(
+          rig.adapter.readServiceData(VehicleProfile.bmw),
+        );
+        expect(data.keys, [0x1001, 0xD10D, 0xD10A]); // 0x1003 absent
+        // Reported exactly as it came: the record layout is not guessed.
+        expect(data[0xD10A], [0x14]);
+        expect(data[0xD10D], [0x00, 0x01, 0xE2, 0x40]);
+        final cbs = data[0x1001]!;
+        expect(cbs.first, 2); // record count
+        // Each record starts with a documented CBS item code.
+        expect(bmwCbsItems.containsKey(cbs[1]), isTrue);
+        expect(bmwCbsItems.containsKey(cbs[13]), isTrue);
+      });
+    });
+
+    test('a cluster that answers nothing gives an empty map, not a guess',
+        () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+        modules: const {'6F1/60': SimModule('660', {})},
+      );
+      sim(car, (rig) {
+        expect(
+          rig.drive(rig.adapter.readServiceData(VehicleProfile.bmw)),
+          isEmpty,
+        );
+      });
+    });
+
+    test('a maker with no known service read asks nothing', () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        expect(
+          rig.drive(rig.adapter.readServiceData(VehicleProfile.toyota)),
+          isEmpty,
+        );
+        expect(rig.commandsAfter(skip), isEmpty);
+      });
+    });
+  });
+
+  group('runAction: findCar', () {
+    SimCar withModules(Map<String, SimModule> modules) => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00'},
+      modules: modules,
+    );
+
+    test('hazards on the FRM then the horn on the JBBF', () {
+      final car = withModules(const {
+        '6F1/72': SimModule('672', {'2ED5420008001E': '6E D5 42'}),
+        '6F1/00': SimModule('600', {'2ED2980190': '6E D2 98'}),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(rig.adapter.runAction(VehicleProfile.bmw, CarAction.findCar));
+        expect(r.status, CommandStatus.done);
+        expect(rig.commandsAfter(skip).where((c) => !c.startsWith('AT')), [
+          '2ED5420008001E', // hazards, 3 s
+          '2ED2980190', // horn, 400 ms
+        ]);
+      });
+    });
+
+    test('a wrong-length refusal is retried at the other width', () {
+      final car = withModules(const {
+        '6F1/72': SimModule('672', {
+          '2ED5420008001E': '7F 2E 13', // incorrectMessageLength
+          '2ED542081E': '6E D5 42', // the one-byte fallback
+        }),
+        '6F1/00': SimModule('600', {'2ED2980190': '6E D2 98'}),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(rig.adapter.runAction(VehicleProfile.bmw, CarAction.findCar));
+        expect(r.status, CommandStatus.done);
+        expect(rig.commandsAfter(skip).where((c) => !c.startsWith('AT')), [
+          '2ED5420008001E', '2ED542081E', '2ED2980190',
+        ]);
+      });
+    });
+
+    test('the horn failing does not pass as a success', () {
+      final car = withModules(const {
+        '6F1/72': SimModule('672', {'2ED5420008001E': '6E D5 42'}),
+        '6F1/00': SimModule('600', {}), // JBBF silent
+      });
+      sim(car, (rig) {
+        final r = rig.drive(rig.adapter.runAction(VehicleProfile.bmw, CarAction.findCar));
+        expect(r.status, CommandStatus.noReply);
+        expect(r.detail, '6F1/00 → no reply');
+      });
+    });
+
+    test('a maker with nothing to send is "unsupported"', () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(rig.adapter.runAction(VehicleProfile.toyota, CarAction.findCar));
+        expect(r.status, CommandStatus.unsupported);
+        expect(rig.commandsAfter(skip), isEmpty);
+      });
+    });
+  });
+
+  group('readModuleData', () {
+    test('service 22 on one module, multi-frame answer', () {
+      final car = toyota(modules: const {
+        '7B0': SimModule('7B8', {
+          '22F190':
+              '014\n0: 62 F1 90 4A 54 44\n1: 4B 4E 33 44 55 30 41\n'
+              '2: 30 31 32 33 34 35 36',
+          '22F18C': '7F 22 31',
+        }),
+      });
+      sim(car, (rig) {
+        const abs = ModuleAddress(0x7B0, 0x7B8);
+        final skip = rig.elm.commands.length;
+        final data = rig.drive(rig.adapter.readModuleData(abs, Uds.didVin));
+        expect(String.fromCharCodes(data!), 'JTDKN3DU0A0123456');
+        expect(rig.commandsAfter(skip), [
+          ...held,
+          'ATSH7B0', 'ATCRA7B8', '22F190', 'ATAR', 'ATSH7DF',
+          ...released,
+        ]);
+        expect(rig.drive(rig.adapter.readModuleData(abs, 0xF18C)), isNull);
+        expect(
+          rig.drive(
+            rig.adapter.readModuleData(
+              const ModuleAddress(0x780, 0x788),
+              Uds.didVin,
+            ),
+          ),
+          isNull,
+        );
+      });
+    });
+  });
+
+  group('OBDLiveData.unsupported', () {
+    List<OBDLiveData> poll(Rig rig, int polls) {
+      final frames = <OBDLiveData>[];
+      final sub = rig.adapter.liveDataStream.listen(frames.add);
+      rig.adapter.startLiveData();
+      rig.async.elapse(Duration(seconds: 3 * polls + 2));
+      rig.adapter.stopLiveData();
+      rig.async.elapse(const Duration(seconds: 5));
+      sub.cancel();
+      return frames;
+    }
+
+    test('PIDs the bitmap rules out are unsupported from the first poll', () {
+      sim(toyota(), (rig) {
+        final d = poll(rig, 1).first;
+        expect(d.rpm, 750);
+        expect(d.isUnsupported(OBDReading.rpm), isFalse);
+        expect(d.isUnsupported(OBDReading.coolantTemp), isFalse);
+        for (final r in [
+          OBDReading.throttle,
+          OBDReading.fuelLevel,
+          OBDReading.oilTemp,
+          OBDReading.fuelTrimShortB2,
+          OBDReading.o2B2S1,
+          OBDReading.lambdaB1S1,
+          OBDReading.fuelRailPressure,
+          OBDReading.acceleratorPedal,
+        ]) {
+          expect(d.isUnsupported(r), isTrue, reason: r.name);
+          expect(d.valueOf(r), isNull);
+        }
+        // No 0142 and the adapter has no ATRV: not known yet on poll 1.
+        expect(d.isUnsupported(OBDReading.batteryVoltage), isFalse);
+      });
+    });
+
+    test('an advertised PID that never answers becomes unsupported after '
+        'three answered polls', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {
+          '0100': '41 00 08 1A 00 00', // 05, 0C, 0D, 0F
+          '010C': '41 0C 0B B8',
+          '010D': '41 0D 00',
+          '0105': '41 05 5A',
+          // 010F advertised, but the ECU answers NO DATA.
+        },
+      );
+      sim(car, (rig) {
+        final frames = poll(rig, 4);
+        expect(frames.length, greaterThanOrEqualTo(3));
+        expect(frames[0].isUnsupported(OBDReading.intakeAirTemp), isFalse);
+        expect(frames[1].isUnsupported(OBDReading.intakeAirTemp), isFalse);
+        expect(frames[2].isUnsupported(OBDReading.intakeAirTemp), isTrue);
+        expect(frames[2].isUnsupported(OBDReading.batteryVoltage), isTrue);
+        expect(frames[2].isUnsupported(OBDReading.rpm), isFalse);
+      });
+    });
+
+    test('a poll in which nothing answers proves nothing', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00'},
+      );
+      sim(car, (rig) {
+        final frames = poll(rig, 4);
+        expect(frames.last.isUnsupported(OBDReading.rpm), isFalse);
+        expect(frames.last.isUnsupported(OBDReading.coolantTemp), isFalse);
+      });
+    });
+
+    test('a default snapshot claims nothing', () {
+      expect(const OBDLiveData().unsupported, isEmpty);
+    });
+  });
+
+  group('OBDService.scanModules', () {
+    late FakeOBDAdapter fake;
+
+    setUp(() async {
+      fake = FakeOBDAdapter();
+      OBDService.setTestAdapter(fake);
+      await OBDService.instance.initialize(MockBluetoothDevice());
+    });
+    tearDown(() => fake.dispose());
+
+    test('uses the profile of the VIN\'s maker', () async {
+      fake.moduleResults = const [
+        ModuleScanResult(VehicleModule.abs, ModuleScanStatus.read, ['C0035']),
+      ];
+      final r = await OBDService.instance.scanModules('KMHD84LF0HU000001');
+      expect(fake.scannedProfile, VehicleProfile.hyundaiKia);
+      expect(r.single.dtcs, ['C0035']);
+    });
+
+    test('the outcome is pinned in the diagnostic log, maker part of the '
+        'VIN only', () async {
+      fake.moduleResults = const [
+        ModuleScanResult(VehicleModule.abs, ModuleScanStatus.noReply),
+      ];
+      await OBDService.instance.scanModules('WBA6A0C50ED000001');
+      expect(OBDLog.instance.pinned['Module scan'], [
+        'maker "WBA" → profile bmw',
+        'abs: noReply',
+      ]);
+      await OBDService.instance.scanModules(null);
+      expect(
+        OBDLog.instance.pinned['Module scan']!.single,
+        contains('did not give a VIN'),
+      );
+      expect(OBDService.instance.diagnosticReport(), isNot(contains('6A0C5')));
+    });
+
+    test('unknown maker or no VIN → no scan', () async {
+      expect(await OBDService.instance.scanModules(null), isEmpty);
+      expect(
+        await OBDService.instance.scanModules('LS5A3DKE0NA000001'),
+        isEmpty,
+      );
+      expect(fake.scannedProfile, isNull);
+    });
+  });
+}

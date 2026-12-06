@@ -5,6 +5,8 @@ import 'package:share_plus/share_plus.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 import 'dtc_code_info.dart';
 
 class CodeDetailScreen extends StatefulWidget {
@@ -20,23 +22,22 @@ class CodeDetailScreen extends StatefulWidget {
 }
 
 class _CodeDetailScreenState extends State<CodeDetailScreen> {
-  static const Color _severityCritical = Color(0xFFFF1744);
-  static const Color _severityWarning = Color(0xFFFF6B35);
-  static const Color _severityInfo = Color(0xFFFFD600);
-  static const Color _pendingColor = Color(0xFFFFD600);
+  /// Severity → design tone: critical = red, warning = yellow, info = cyan;
+  /// anything else stays neutral grey so it never passes for a severity.
+  KitTone get _tone => switch (widget.code['severity']) {
+    'critical' => KitTone.crit,
+    'warning' => KitTone.warn,
+    'info' => KitTone.cyan,
+    _ => KitTone.neutral,
+  };
 
-  Color getSeverityColor() {
-    switch (widget.code['severity']) {
-      case 'critical':
-        return _severityCritical;
-      case 'warning':
-        return _severityWarning;
-      case 'info':
-        return _severityInfo;
-      default:
-        return AppColors.accentCyan;
-    }
-  }
+  Color getSeverityColor() => _tone.color;
+
+  IconData get _severityIcon => switch (widget.code['severity']) {
+    'critical' => Icons.error_outline_rounded,
+    'warning' => Icons.warning_amber_rounded,
+    _ => Icons.info_outline_rounded,
+  };
 
   // ── Argument accessors ────────────────────────────────────────────────────
 
@@ -80,20 +81,27 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
     final desc = _description;
     if (desc != null && desc != '—') buf.write('\n$desc');
     if (info.categoryKey != null) {
-      buf.write('\n${context.tr('dtc_category_label')}: '
-          '${context.tr(info.categoryKey!)}');
+      buf.write(
+        '\n${context.tr('dtc_category_label')}: '
+        '${context.tr(info.categoryKey!)}',
+      );
     }
     if (info.typeKey != null) {
-      buf.write('\n${context.tr('dtc_type_label')}: '
-          '${context.tr(info.typeKey!)}');
+      buf.write(
+        '\n${context.tr('dtc_type_label')}: '
+        '${context.tr(info.typeKey!)}',
+      );
     }
     if (info.subsystemKey != null) {
-      buf.write('\n${context.tr('dtc_subsystem_label')}: '
-          '${context.tr(info.subsystemKey!)}');
+      buf.write(
+        '\n${context.tr('dtc_subsystem_label')}: '
+        '${context.tr(info.subsystemKey!)}',
+      );
     }
     if (_isPending != null) {
-      buf.write('\n${context.tr('dtc_status_label')}: ${context.tr(
-          _isPending! ? 'dtc_status_pending' : 'dtc_status_confirmed')}');
+      buf.write(
+        '\n${context.tr('dtc_status_label')}: ${context.tr(_isPending! ? 'dtc_status_pending' : 'dtc_status_confirmed')}',
+      );
     }
     buf.write('\n\n${context.tr('report_generated_by')}');
 
@@ -101,8 +109,9 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
     await Share.share(
       buf.toString(),
       subject: '$code — $_title',
-      sharePositionOrigin:
-          box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      sharePositionOrigin: box == null
+          ? null
+          : box.localToGlobal(Offset.zero) & box.size,
     );
   }
 
@@ -110,36 +119,25 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final severityColor = getSeverityColor();
-
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              AppColors.backgroundDark,
-              AppColors.backgroundDarkBlue,
-            ],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
             children: [
               _buildHeader(),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.all(20.r),
+                  padding: EdgeInsets.fromLTRB(20.w, 4.h, 20.w, 24.h),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _buildCodeCard(severityColor),
-                      SizedBox(height: 25.h),
+                      _buildCodeCard(),
+                      SizedBox(height: 22.h),
                       _buildDetailsSection(),
-                      SizedBox(height: 25.h),
+                      SizedBox(height: 22.h),
                       _buildNextSteps(),
-                      SizedBox(height: 25.h),
+                      SizedBox(height: 24.h),
                       _buildActionButton(),
                     ],
                   ),
@@ -154,28 +152,21 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
 
   Widget _buildHeader() {
     return Padding(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsets.fromLTRB(12.w, 8.h, 12.w, 12.h),
       child: Row(
         children: [
-          IconButton(
-            icon: Icon(Icons.arrow_back, color: AppColors.accentCyan),
+          _HeaderButton(
+            icon: Icons.arrow_back,
+            tooltip: context.tr('back'),
             onPressed: () => Navigator.pop(context),
           ),
-          Expanded(
-            child: Text(
-              context.tr('code_details'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 24.sp,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textLight,
-              ),
-            ),
-          ),
+          SizedBox(width: 10.w),
+          Expanded(child: KitHeader(context.tr('code_details'))),
+          SizedBox(width: 10.w),
           Builder(
-            builder: (buttonContext) => IconButton(
-              icon: Icon(Icons.share, color: AppColors.accentCyan),
+            builder: (buttonContext) => _HeaderButton(
+              icon: Icons.share,
+              tooltip: context.tr('share_code'),
               onPressed: () => _share(buttonContext),
             ),
           ),
@@ -184,119 +175,63 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
     );
   }
 
-  Widget _buildCodeCard(Color severityColor) {
+  /// Hero card: the code (LTR, in its severity color), system and pending
+  /// chips, then the title and description.
+  Widget _buildCodeCard() {
+    final tone = _tone;
     final system = _field('system') ?? '—';
     final description = _description;
-    return Container(
-      padding: EdgeInsets.all(25.r),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            severityColor.withValues(alpha: 0.15),
-            severityColor.withValues(alpha: 0.05),
-          ],
-        ),
-        border: Border.all(
-          color: severityColor.withValues(alpha: 0.3),
-        ),
-        borderRadius: BorderRadius.circular(25.r),
-        boxShadow: [
-          BoxShadow(
-            color: severityColor.withValues(alpha: 0.2),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
+    return KitCard(
+      accent: tone == KitTone.neutral ? null : tone.solid,
+      padding: EdgeInsets.all(20.r),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 16.w,
-                  vertical: 10.h,
-                ),
-                decoration: BoxDecoration(
-                  color: severityColor.withValues(alpha: 0.2),
-                  border: Border.all(color: severityColor, width: 2),
-                  borderRadius: BorderRadius.circular(12.r),
-                ),
-                child: Text(
-                  _codeStr ?? '—',
-                  style: TextStyle(
-                    fontSize: 18.sp,
-                    fontWeight: FontWeight.w900,
-                    color: severityColor,
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _codeStr ?? '—',
+                      textDirection: TextDirection.ltr,
+                      style: AppTextStyles.display.copyWith(
+                        fontSize: 30.sp,
+                        fontWeight: FontWeight.w800,
+                        color: getSeverityColor(),
+                      ),
+                    ),
                   ),
                 ),
               ),
               SizedBox(width: 12.w),
-              Expanded(
-                child: Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: 12.w,
-                    vertical: 8.h,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.accentCyan.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10.r),
-                  ),
-                  child: Text(
-                    system,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.sp,
-                      color: AppColors.accentCyan,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-              if (_isPending == true) ...[
-                SizedBox(width: 8.w),
-                Container(
-                  padding:
-                      EdgeInsets.symmetric(horizontal: 8.w, vertical: 6.h),
-                  decoration: BoxDecoration(
-                    color: _pendingColor.withValues(alpha: 0.15),
-                    border: Border.all(color: _pendingColor),
-                    borderRadius: BorderRadius.circular(8.r),
-                  ),
-                  child: Text(
-                    context.tr('dtc_pending'),
-                    style: TextStyle(
-                      fontSize: 11.sp,
-                      color: _pendingColor,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+              KitIconBadge(_severityIcon, tone: tone, size: 44, bordered: true),
             ],
           ),
-          SizedBox(height: 20.h),
-          Text(
-            _title,
-            style: TextStyle(
-              fontSize: 20.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
-              height: 1.3,
-            ),
+          SizedBox(height: 10.h),
+          Wrap(
+            spacing: 6.w,
+            runSpacing: 6.h,
+            children: [
+              KitChip(system),
+              if (_isPending == true)
+                KitChip(
+                  context.tr('dtc_pending'),
+                  tone: KitTone.cyan,
+                  icon: Icons.hourglass_top_rounded,
+                ),
+            ],
           ),
+          SizedBox(height: 16.h),
+          Text(_title, style: AppTextStyles.title),
           if (description != null) ...[
-            SizedBox(height: 12.h),
+            SizedBox(height: 8.h),
             Text(
               description,
-              style: TextStyle(
-                fontSize: 15.sp,
-                color: AppColors.textLight.withValues(alpha: 0.7),
-                height: 1.5,
+              style: AppTextStyles.body.copyWith(
+                color: AppColors.textSecondary,
               ),
             ),
           ],
@@ -306,30 +241,18 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
   }
 
   Widget _sectionTitle(String text) {
-    return Row(
-      children: [
-        Container(
-          width: 4.w,
-          height: 20.h,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [AppColors.accentCyan, AppColors.accentOrange],
-            ),
-            borderRadius: BorderRadius.all(Radius.circular(10)),
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: 4.w, bottom: 10.h),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: AppTextStyles.title.copyWith(
+            fontSize: 16.sp,
+            fontWeight: FontWeight.w700,
           ),
         ),
-        SizedBox(width: 10.w),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 18.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -338,106 +261,100 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
   Widget _buildDetailsSection() {
     final info = _info;
     final pending = _isPending;
+    final rows = <Widget>[
+      _detailRow(
+        _severityIcon,
+        _tone,
+        context.tr('severity_label'),
+        context
+            .tr('severity_${widget.code['severity'] as String? ?? 'info'}')
+            .toUpperCase(),
+        valueColor: getSeverityColor(),
+      ),
+      if (pending != null)
+        _detailRow(
+          pending ? Icons.hourglass_top_rounded : Icons.push_pin_outlined,
+          pending ? KitTone.cyan : KitTone.neutral,
+          context.tr('dtc_status_label'),
+          context.tr(pending ? 'dtc_status_pending' : 'dtc_status_confirmed'),
+          valueColor: pending ? KitTone.cyan.color : null,
+        ),
+      if (info.categoryKey != null)
+        _detailRow(
+          Icons.directions_car_outlined,
+          KitTone.cyan,
+          context.tr('dtc_category_label'),
+          context.tr(info.categoryKey!),
+        ),
+      if (info.typeKey != null)
+        _detailRow(
+          info.isManufacturerSpecific
+              ? Icons.factory_outlined
+              : Icons.menu_book_outlined,
+          KitTone.cyan,
+          context.tr('dtc_type_label'),
+          context.tr(info.typeKey!),
+        ),
+      if (info.subsystemKey != null)
+        _detailRow(
+          Icons.manage_search_rounded,
+          KitTone.cyan,
+          context.tr('dtc_subsystem_label'),
+          context.tr(info.subsystemKey!),
+        ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionTitle(context.tr('what_this_means')),
-        SizedBox(height: 15.h),
-        _buildDetailCard(
-          '⚠️',
-          context.tr('severity_label'),
-          context
-              .tr('severity_${widget.code['severity'] as String? ?? 'info'}')
-              .toUpperCase(),
-          getSeverityColor(),
+        KitCard(
+          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: KitColors.line),
+                rows[i],
+              ],
+            ],
+          ),
         ),
-        if (pending != null)
-          _buildDetailCard(
-            pending ? '⏳' : '📌',
-            context.tr('dtc_status_label'),
-            context.tr(
-                pending ? 'dtc_status_pending' : 'dtc_status_confirmed'),
-            pending ? _pendingColor : AppColors.accentCyan,
-          ),
-        if (info.categoryKey != null)
-          _buildDetailCard(
-            '🚗',
-            context.tr('dtc_category_label'),
-            context.tr(info.categoryKey!),
-            AppColors.accentCyan,
-          ),
-        if (info.typeKey != null)
-          _buildDetailCard(
-            info.isManufacturerSpecific ? '🏭' : '📘',
-            context.tr('dtc_type_label'),
-            context.tr(info.typeKey!),
-            AppColors.accentCyan,
-          ),
-        if (info.subsystemKey != null)
-          _buildDetailCard(
-            '🔍',
-            context.tr('dtc_subsystem_label'),
-            context.tr(info.subsystemKey!),
-            AppColors.accentCyan,
-          ),
       ],
     );
   }
 
-  Widget _buildDetailCard(
-    String icon,
+  Widget _detailRow(
+    IconData icon,
+    KitTone tone,
     String label,
-    String value,
-    Color color,
-  ) {
-    return Container(
-      margin: EdgeInsets.only(bottom: 12.h),
-      padding: EdgeInsets.all(18.r),
-      decoration: BoxDecoration(
-        color: AppColors.white.withValues(alpha: 0.05),
-        border: Border.all(
-          color: AppColors.white.withValues(alpha: 0.1),
+    String value, {
+    Color? valueColor,
+  }) {
+    return MergeSemantics(
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: 12.h),
+        child: Row(
+          children: [
+            KitIconBadge(icon, tone: tone),
+            SizedBox(width: 12.w),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  KitCaption(label),
+                  SizedBox(height: 2.h),
+                  Text(
+                    value,
+                    style: AppTextStyles.label.copyWith(
+                      fontSize: 15.sp,
+                      fontWeight: FontWeight.w600,
+                      color: valueColor ?? AppColors.textLight,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        borderRadius: BorderRadius.circular(15.r),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 45.w,
-            height: 45.h,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(12.r),
-            ),
-            child: Center(
-              child: Text(icon, style: TextStyle(fontSize: 22.sp)),
-            ),
-          ),
-          SizedBox(width: 15.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12.sp,
-                    color: AppColors.textLight.withValues(alpha: 0.6),
-                  ),
-                ),
-                SizedBox(height: 4.h),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 15.sp,
-                    fontWeight: FontWeight.w600,
-                    color: color,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -448,33 +365,26 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionTitle(context.tr('dtc_next_steps')),
-        SizedBox(height: 15.h),
-        Container(
-          width: double.infinity,
-          padding: EdgeInsets.all(18.r),
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.05),
-            border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
-            borderRadius: BorderRadius.circular(15.r),
-          ),
+        KitCard(
           child: Column(
             children: [
               for (var i = 0; i < steps.length; i++)
                 Padding(
                   padding: EdgeInsets.only(
-                      bottom: i == steps.length - 1 ? 0 : 12.h),
+                    bottom: i == steps.length - 1 ? 0 : 12.h,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Padding(
-                        padding: EdgeInsets.only(top: 3.h),
+                        padding: EdgeInsets.only(top: 2.h),
                         child: Icon(
                           steps[i] == 'dtc_step_stop'
                               ? Icons.warning_amber_rounded
-                              : Icons.check_circle_outline,
-                          size: 16.r,
+                              : Icons.check_circle_outline_rounded,
+                          size: 18.r,
                           color: steps[i] == 'dtc_step_stop'
-                              ? _severityWarning
+                              ? KitTone.warn.color
                               : AppColors.accentCyan,
                         ),
                       ),
@@ -482,10 +392,13 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
                       Expanded(
                         child: Text(
                           context.tr(steps[i]),
-                          style: TextStyle(
+                          style: AppTextStyles.label.copyWith(
                             fontSize: 14.sp,
-                            color: AppColors.textLight.withValues(alpha: 0.85),
-                            height: 1.45,
+                            fontWeight: FontWeight.w400,
+                            height: 1.5,
+                            color: steps[i] == 'dtc_step_stop'
+                                ? KitTone.warn.color
+                                : AppColors.textLight,
                           ),
                         ),
                       ),
@@ -500,46 +413,43 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
   }
 
   Widget _buildActionButton() {
-    return Container(
-      width: double.infinity,
-      height: 56.h,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.accentCyan, AppColors.accentOrange],
-        ),
-        borderRadius: BorderRadius.circular(15.r),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.accentCyan.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ElevatedButton(
-        onPressed: () {
-          Navigator.pushNamed(
-            context,
-            AppRoutes.solution,
-            arguments: widget.code,
-          );
-        },
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.transparent,
-          shadowColor: AppColors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-        ),
-        child: Text(
-          context.tr('view_solution').toUpperCase(),
-          style: TextStyle(
-            fontSize: 16.sp,
-            fontWeight: FontWeight.w700,
-            letterSpacing: _isArabic ? 0 : 2,
-            color: AppColors.white,
-          ),
-        ),
+    return KitButton(
+      label: context.tr('view_solution'),
+      icon: Icons.build_outlined,
+      onPressed: () {
+        Navigator.pushNamed(
+          context,
+          AppRoutes.solution,
+          arguments: widget.code,
+        );
+      },
+    );
+  }
+}
+
+/// 44px round icon button on the card color (back / share).
+class _HeaderButton extends StatelessWidget {
+  const _HeaderButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon, size: 22.r),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        foregroundColor: AppColors.accentCyan,
+        backgroundColor: KitColors.card,
+        minimumSize: const Size.square(44),
+        side: const BorderSide(color: KitColors.line),
       ),
     );
   }

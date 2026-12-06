@@ -8,6 +8,8 @@ import '../../../../../core/bloc/locale/locale_event.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 import '../profileScreen/profile_avatar.dart';
 import 'app_settings_store.dart';
 import 'dash_cam_settings_screen.dart';
@@ -22,10 +24,10 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   // Defaults until [_loadSettings] resolves; every change is persisted via
   // [AppSettingsStore]. Note: none of these is read by another feature yet
-  // (the app theme is fixed to dark and AlertService always plays sound).
+  // (AlertService always plays sound). There is no dark-mode row: the design
+  // is dark-only, so a switch for it would do nothing.
   bool notifications = const AppSettings().notifications;
   bool autoScan = const AppSettings().autoScan;
-  bool darkMode = const AppSettings().darkMode;
   bool soundEffects = const AppSettings().soundEffects;
   String units = const AppSettings().units;
 
@@ -43,7 +45,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       notifications = s.notifications;
       autoScan = s.autoScan;
-      darkMode = s.darkMode;
       soundEffects = s.soundEffects;
       units = s.units;
     });
@@ -55,12 +56,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   /// Reflects the active app locale (not a stale local default).
-  String get language =>
-      Localizations.localeOf(context).languageCode == 'ar' ? 'العربية' : 'English';
-
-  static const Color _dangerRed = Color(0xFFFF1744);
-  static const Color _successGreen = Color(0xFF00E676);
-  static const Color _successGreenDark = Color(0xFF00C853);
+  String get language => Localizations.localeOf(context).languageCode == 'ar'
+      ? 'العربية'
+      : 'English';
 
   /// Honest feedback for rows with nothing behind them yet.
   void _showSnack(String key) {
@@ -70,42 +68,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _onLanguageChanged(String value) {
-    final locale =
-        value == 'العربية' ? const Locale('ar') : const Locale('en');
+    final locale = value == 'العربية' ? const Locale('ar') : const Locale('en');
     context.read<LocaleBloc>().add(ChangeLocale(locale));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.backgroundDark, AppColors.backgroundDarkBlue],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
             children: [
-              _buildHeader(),
+              SettingsHeader(
+                title: context.tr('settings_title'),
+                onBack: () => Navigator.pop(context),
+              ),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.all(20.r),
+                  padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 28.h),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildProfileSection(),
-                      SizedBox(height: 30.h),
+                      SizedBox(height: 24.h),
                       _buildGeneralSettings(),
-                      SizedBox(height: 30.h),
+                      SizedBox(height: 24.h),
                       _buildPreferencesSettings(),
-                      SizedBox(height: 30.h),
+                      SizedBox(height: 24.h),
                       _buildAboutSection(),
-                      SizedBox(height: 30.h),
+                      SizedBox(height: 24.h),
                       _buildDangerZone(),
-                      SizedBox(height: 20.h),
                     ],
                   ),
                 ),
@@ -117,182 +110,128 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildHeader() {
-    return Padding(
-      padding: EdgeInsets.all(20.r),
+  Widget _buildProfileSection() {
+    final session = AppServices.instance.session;
+    void openProfile() => Navigator.pushNamed(context, AppRoutes.profile);
+    return KitCard(
+      accent: AppColors.accentCyan,
+      onTap: openProfile,
+      padding: EdgeInsetsDirectional.fromSTEB(16.w, 14.h, 8.w, 14.h),
       child: Row(
         children: [
-          IconButton(
-            icon: const Icon(Icons.arrow_back, color: AppColors.accentCyan),
-            onPressed: () => Navigator.pop(context),
-          ),
-          Text(
-            context.tr('settings_title'),
-            style: TextStyle(
-              fontSize: 24.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
+          ProfileAvatar(size: 56.r, fontSize: 20.sp),
+          SizedBox(width: 14.w),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  session.name?.trim().isNotEmpty == true
+                      ? session.name!
+                      : context.tr('profile_guest'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.title.copyWith(
+                    fontSize: 17.sp,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(height: 2.h),
+                Text(
+                  session.email?.trim().isNotEmpty == true
+                      ? session.email!
+                      : context.tr('profile_not_signed_in'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w400,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
             ),
+          ),
+          SizedBox(width: 4.w),
+          IconButton(
+            tooltip: context.tr('edit_profile'),
+            onPressed: openProfile,
+            style: IconButton.styleFrom(
+              backgroundColor: KitTone.cyan.soft,
+              minimumSize: const Size(44, 44),
+            ),
+            icon: Icon(Icons.edit, color: AppColors.accentCyan, size: 20.r),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildProfileSection() {
-    final session = AppServices.instance.session;
-    return GestureDetector(
-      onTap: () => Navigator.pushNamed(context, AppRoutes.profile),
-      child: Container(
-        padding: EdgeInsets.all(25.r),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              AppColors.accentCyan.withValues(alpha: 0.1),
-              AppColors.accentOrange.withValues(alpha: 0.05),
-            ],
-          ),
-          border: Border.all(
-            color: AppColors.accentCyan.withValues(alpha: 0.3),
-          ),
-          borderRadius: BorderRadius.circular(25.r),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 70.w,
-              height: 70.h,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppColors.accentCyan, AppColors.accentOrange],
-                ),
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.accentCyan.withValues(alpha: 0.3),
-                    blurRadius: 20,
-                  ),
-                ],
-              ),
-              child: ProfileAvatarContent(fontSize: 24.sp),
-            ),
-            SizedBox(width: 20.w),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    session.name?.trim().isNotEmpty == true
-                        ? session.name!
-                        : context.tr('profile_guest'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 20.sp,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textLight,
-                    ),
-                  ),
-                  SizedBox(height: 5.h),
-                  Text(
-                    session.email?.trim().isNotEmpty == true
-                        ? session.email!
-                        : context.tr('profile_not_signed_in'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      color: AppColors.textLight.withValues(alpha: 0.7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.edit, color: AppColors.accentCyan),
-              onPressed: () =>
-                  Navigator.pushNamed(context, AppRoutes.profile),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildGeneralSettings() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsSection(
+      title: context.tr('general'),
       children: [
-        _buildSectionTitle(context.tr('general')),
-        _buildSettingToggle(
-          '🔔',
-          context.tr('notifications'),
-          context.tr('notifications_sub'),
-          notifications,
-          (v) => _setToggle(
+        SettingsTile.toggle(
+          icon: Icons.notifications_none_rounded,
+          title: context.tr('notifications'),
+          subtitle: context.tr('notifications_sub'),
+          value: notifications,
+          onChanged: (v) => _setToggle(
             AppSettingsStore.notificationsKey,
             v,
             (v) => notifications = v,
           ),
         ),
-        _buildSettingToggle(
-          '🔄',
-          context.tr('auto_scan'),
-          context.tr('auto_scan_sub'),
-          autoScan,
-          (v) => _setToggle(AppSettingsStore.autoScanKey, v, (v) => autoScan = v),
+        SettingsTile.toggle(
+          icon: Icons.autorenew_rounded,
+          title: context.tr('auto_scan'),
+          subtitle: context.tr('auto_scan_sub'),
+          value: autoScan,
+          onChanged: (v) =>
+              _setToggle(AppSettingsStore.autoScanKey, v, (v) => autoScan = v),
         ),
-        _buildSettingToggle(
-          '🌙',
-          context.tr('dark_mode'),
-          context.tr('dark_mode_sub'),
-          darkMode,
-          (v) => _setToggle(AppSettingsStore.darkModeKey, v, (v) => darkMode = v),
-        ),
-        _buildSettingToggle(
-          '🔊',
-          context.tr('sound_effects'),
-          context.tr('sound_effects_sub'),
-          soundEffects,
-          (v) => _setToggle(
+        SettingsTile.toggle(
+          icon: Icons.volume_up_outlined,
+          title: context.tr('sound_effects'),
+          subtitle: context.tr('sound_effects_sub'),
+          value: soundEffects,
+          onChanged: (v) => _setToggle(
             AppSettingsStore.soundEffectsKey,
             v,
             (v) => soundEffects = v,
           ),
         ),
-        _buildSettingItem(
-          '📹',
-          context.tr('dash_cam'),
-          context.tr('dash_cam_settings_sub'),
-          () => Navigator.push(
+        SettingsTile.link(
+          icon: Icons.videocam_outlined,
+          title: context.tr('dash_cam'),
+          subtitle: context.tr('dash_cam_settings_sub'),
+          onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const DashCamSettingsScreen()),
           ),
         ),
-        _buildSettingItem(
-          '🔎',
-          context.tr('dtc_lookup'),
-          context.tr('dtc_lookup_sub'),
-          () => Navigator.pushNamed(context, AppRoutes.dtcLookup),
+        SettingsTile.link(
+          icon: Icons.manage_search_rounded,
+          title: context.tr('dtc_lookup'),
+          subtitle: context.tr('dtc_lookup_sub'),
+          onTap: () => Navigator.pushNamed(context, AppRoutes.dtcLookup),
         ),
       ],
     );
   }
 
   Widget _buildPreferencesSettings() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsSection(
+      title: context.tr('preferences'),
       children: [
-        _buildSectionTitle(context.tr('preferences')),
         _buildSettingSelector(
-          '🌐',
+          Icons.language_rounded,
           context.tr('language'),
           language,
           ['English', 'العربية'],
           _onLanguageChanged,
         ),
         _buildSettingSelector(
-          '📏',
+          Icons.straighten_rounded,
           context.tr('units'),
           units,
           ['Metric', 'Imperial'],
@@ -300,20 +239,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
             setState(() => units = v);
             _store.setUnits(v);
           },
-          (v) => context.tr(v == 'Imperial' ? 'units_imperial' : 'units_metric'),
+          (v) =>
+              context.tr(v == 'Imperial' ? 'units_imperial' : 'units_metric'),
         ),
-        _buildSettingItem(
-          '🚗',
-          context.tr('vehicle_profile'),
-          context.tr('vehicle_profile_sub'),
+        SettingsTile.link(
+          icon: Icons.directions_car_outlined,
+          title: context.tr('vehicle_profile'),
+          subtitle: context.tr('vehicle_profile_sub'),
           // No vehicle garage exists yet (nothing stores the user's cars).
-          () => _showSnack('vehicle_profile_unavailable'),
+          onTap: () => _showSnack('vehicle_profile_unavailable'),
         ),
-        _buildSettingItem(
-          '📊',
-          context.tr('data_privacy'),
-          context.tr('data_privacy_sub'),
-          () => Navigator.push(
+        SettingsTile.link(
+          icon: Icons.shield_outlined,
+          title: context.tr('data_privacy'),
+          subtitle: context.tr('data_privacy_sub'),
+          onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(builder: (_) => const _DataPrivacyPage()),
           ),
@@ -323,307 +263,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildAboutSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsSection(
+      title: context.tr('about'),
       children: [
-        _buildSectionTitle(context.tr('about')),
-        _buildSettingItem('ℹ️', context.tr('app_version'), 'v1.0.0', () {}),
-        _buildSettingItem(
-          '📄',
-          context.tr('terms_of_service'),
-          context.tr('terms_sub'),
-          () => _showSnack('terms_unavailable'),
+        // Information only: no tap, so no chevron or ripple.
+        SettingsTile(
+          icon: Icons.info_outline_rounded,
+          title: context.tr('app_version'),
+          trailing: const KitChip('v1.0.0'),
         ),
-        _buildSettingItem(
-          '🔒',
-          context.tr('privacy_policy'),
-          context.tr('privacy_sub'),
-          () => _showSnack('privacy_policy_unavailable'),
+        SettingsTile.link(
+          icon: Icons.description_outlined,
+          title: context.tr('terms_of_service'),
+          subtitle: context.tr('terms_sub'),
+          onTap: () => _showSnack('terms_unavailable'),
         ),
-        _buildSettingItem(
-          '💬',
-          context.tr('support'),
-          context.tr('support_sub'),
+        SettingsTile.link(
+          icon: Icons.lock_outline_rounded,
+          title: context.tr('privacy_policy'),
+          subtitle: context.tr('privacy_sub'),
+          onTap: () => _showSnack('privacy_policy_unavailable'),
+        ),
+        SettingsTile.link(
+          icon: Icons.support_agent_rounded,
+          title: context.tr('support'),
+          subtitle: context.tr('support_sub'),
           // No support channel (email, URL, chat) is configured in the app.
-          () => _showSnack('support_unavailable'),
+          onTap: () => _showSnack('support_unavailable'),
         ),
       ],
     );
   }
 
   Widget _buildDangerZone() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsSection(
+      title: context.tr('danger_zone'),
+      accent: KitTone.crit.solid,
+      color: KitTone.crit.soft,
       children: [
-        _buildSectionTitle(context.tr('danger_zone')),
-        GestureDetector(
+        SettingsTile(
+          icon: Icons.logout,
+          tone: KitTone.crit,
+          title: context.tr('logout'),
+          titleColor: KitTone.crit.color,
+          trailing: SettingsChevron(color: KitTone.crit.color),
           onTap: _showLogoutDialog,
-          child: Container(
-            padding: EdgeInsets.all(18.r),
-            decoration: BoxDecoration(
-              color: _dangerRed.withValues(alpha: 0.1),
-              border: Border.all(color: _dangerRed.withValues(alpha: 0.3)),
-              borderRadius: BorderRadius.circular(15.r),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.logout, color: _dangerRed, size: 24.r),
-                SizedBox(width: 15.w),
-                Expanded(
-                  child: Text(
-                    context.tr('logout'),
-                    style: TextStyle(
-                      fontSize: 16.sp,
-                      fontWeight: FontWeight.w600,
-                      color: _dangerRed,
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.arrow_forward_ios,
-                  color: _dangerRed,
-                  size: 16.r,
-                ),
-              ],
-            ),
-          ),
         ),
       ],
     );
   }
 
-  Widget _buildSectionTitle(String title) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: 15.h),
-      child: Row(
-        children: [
-          Container(
-            width: 4.w,
-            height: 20.h,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppColors.accentCyan, AppColors.accentOrange],
-              ),
-              borderRadius: BorderRadius.all(Radius.circular(10.r)),
-            ),
-          ),
-          SizedBox(width: 10.w),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 18.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSettingToggle(
-    String icon,
-    String title,
-    String subtitle,
-    bool value,
-    void Function(bool) onChanged,
-  ) {
-    return Container(
-      margin: EdgeInsets.only(bottom: 12.h),
-      padding: EdgeInsets.all(18.r),
-      decoration: BoxDecoration(
-        color: AppColors.white.withValues(alpha: 0.05),
-        border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
-        borderRadius: BorderRadius.circular(15.r),
-      ),
-      child: Row(
-        children: [
-          Text(icon, style: TextStyle(fontSize: 24.sp)),
-          SizedBox(width: 15.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 16.sp,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textLight,
-                  ),
-                ),
-                SizedBox(height: 4.h),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    color: AppColors.textLight.withValues(alpha: 0.6),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _buildToggleSwitch(value, onChanged),
-        ],
-      ),
-    );
-  }
-
   Widget _buildSettingSelector(
-    String icon,
+    IconData icon,
     String title,
     String currentValue,
     List<String> options,
     void Function(String) onChanged, [
     String Function(String)? labelOf,
   ]) {
-    return Container(
-      margin: EdgeInsets.only(bottom: 12.h),
-      padding: EdgeInsets.all(18.r),
-      decoration: BoxDecoration(
-        color: AppColors.white.withValues(alpha: 0.05),
-        border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
-        borderRadius: BorderRadius.circular(15.r),
-      ),
-      child: Row(
-        children: [
-          Text(icon, style: TextStyle(fontSize: 24.sp)),
-          SizedBox(width: 15.w),
-          Expanded(
-            child: Text(
-              title,
-              style: TextStyle(
-                fontSize: 16.sp,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textLight,
-              ),
-            ),
-          ),
-          GestureDetector(
-            onTap: () =>
-                _showSelectorDialog(title, currentValue, options, onChanged, labelOf),
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-              decoration: BoxDecoration(
-                color: AppColors.accentCyan.withValues(alpha: 0.1),
-                border: Border.all(
-                  color: AppColors.accentCyan.withValues(alpha: 0.3),
-                ),
-                borderRadius: BorderRadius.circular(10.r),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    labelOf?.call(currentValue) ?? currentValue,
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.accentCyan,
-                    ),
-                  ),
-                  SizedBox(width: 8.w),
-                  Icon(
-                    Icons.arrow_drop_down,
-                    color: AppColors.accentCyan,
-                    size: 20.r,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSettingItem(
-    String icon,
-    String title,
-    String subtitle,
-    VoidCallback onTap,
-  ) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: EdgeInsets.only(bottom: 12.h),
-        padding: EdgeInsets.all(18.r),
-        decoration: BoxDecoration(
-          color: AppColors.white.withValues(alpha: 0.05),
-          border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
-          borderRadius: BorderRadius.circular(15.r),
-        ),
-        child: Row(
-          children: [
-            Text(icon, style: TextStyle(fontSize: 24.sp)),
-            SizedBox(width: 15.w),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 16.sp,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textLight,
-                    ),
-                  ),
-                  SizedBox(height: 4.h),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 13.sp,
-                      color: AppColors.textLight.withValues(alpha: 0.6),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              Icons.arrow_forward_ios,
-              color: AppColors.accentCyan,
-              size: 16.r,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildToggleSwitch(bool value, void Function(bool) onChanged) {
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      child: Container(
-        width: 60.w,
-        height: 32.h,
-        decoration: BoxDecoration(
-          gradient: value
-              ? const LinearGradient(
-                  colors: [_successGreen, _successGreenDark],
-                )
-              : null,
-          color: value ? null : AppColors.white.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(20.r),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeInOut,
-          alignment: value
-              ? AlignmentDirectional.centerEnd
-              : AlignmentDirectional.centerStart,
-          child: Container(
-            width: 28.w,
-            height: 28.h,
-            margin: EdgeInsets.all(2.r),
-            decoration: const BoxDecoration(
-              color: AppColors.white,
-              shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 8)],
-            ),
-          ),
-        ),
-      ),
+    // The whole row opens the picker (a larger target than the pill alone).
+    return SettingsTile(
+      icon: icon,
+      title: title,
+      trailing: _ValuePill(labelOf?.call(currentValue) ?? currentValue),
+      onTap: () =>
+          _showSelectorDialog(title, currentValue, options, onChanged, labelOf),
     );
   }
 
@@ -637,27 +341,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppColors.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r)),
+        backgroundColor: KitColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.r),
+          side: const BorderSide(color: KitColors.line),
+        ),
         title: Text(
           '${context.tr('select')} $title',
-          style: const TextStyle(color: AppColors.textLight),
+          style: AppTextStyles.title,
         ),
+        contentPadding: EdgeInsets.fromLTRB(12.w, 12.h, 12.w, 16.h),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: options.map((option) {
-            return ListTile(
-              title: Text(
-                labelOf?.call(option) ?? option,
-                style: const TextStyle(color: AppColors.textLight),
+            final selected = option == currentValue;
+            return Padding(
+              padding: EdgeInsets.only(bottom: 6.h),
+              child: ListTile(
+                selected: selected,
+                selectedTileColor: KitTone.cyan.soft,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14.r),
+                ),
+                title: Text(
+                  labelOf?.call(option) ?? option,
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected
+                        ? AppColors.accentCyan
+                        : AppColors.textLight,
+                  ),
+                ),
+                trailing: selected
+                    ? const Icon(Icons.check, color: AppColors.accentCyan)
+                    : null,
+                onTap: () {
+                  onChanged(option);
+                  Navigator.pop(context);
+                },
               ),
-              trailing: option == currentValue
-                  ? const Icon(Icons.check, color: AppColors.accentCyan)
-                  : null,
-              onTap: () {
-                onChanged(option);
-                Navigator.pop(context);
-              },
             );
           }).toList(),
         ),
@@ -682,41 +404,335 @@ class _SettingsScreenState extends State<SettingsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r)),
-        title: Text(
-          ctx.tr('logout_confirm'),
-          style: const TextStyle(color: AppColors.textLight),
+        backgroundColor: KitColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.r),
+          side: const BorderSide(color: KitColors.line),
         ),
+        icon: const KitIconBadge(
+          Icons.logout_rounded,
+          tone: KitTone.crit,
+          size: 48,
+        ),
+        title: Text(ctx.tr('logout_confirm'), style: AppTextStyles.title),
         content: Text(
           ctx.tr('logout_confirm_msg'),
-          style: const TextStyle(color: AppColors.textLight),
+          style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
         ),
+        actionsPadding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
         actions: [
-          TextButton(
+          KitButton(
+            label: ctx.tr('cancel'),
+            variant: KitButtonVariant.raised,
+            compact: true,
+            expand: false,
             onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              ctx.tr('cancel'),
-              style: const TextStyle(color: AppColors.accentCyan),
-            ),
           ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _logout();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _dangerRed,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10.r),
+          SizedBox(
+            height: 42.h,
+            child: FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _logout();
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.statusCritical,
+                foregroundColor: AppColors.white,
+                padding: EdgeInsets.symmetric(horizontal: 18.w),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18.r),
+                ),
+                textStyle: AppTextStyles.body.copyWith(
+                  fontSize: 14.sp,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
+              child: Text(ctx.tr('logout')),
             ),
-            child: Text(ctx.tr('logout')),
           ),
         ],
       ),
     );
   }
+}
+
+/// Current value of a picker row: a soft cyan pill with a dropdown caret.
+class _ValuePill extends StatelessWidget {
+  const _ValuePill(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: BoxConstraints(minHeight: 34.r),
+      padding: EdgeInsetsDirectional.fromSTEB(12.w, 4.h, 6.w, 4.h),
+      decoration: BoxDecoration(
+        color: KitTone.cyan.soft,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppColors.accentCyan.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: AppTextStyles.label.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AppColors.accentCyan,
+            ),
+          ),
+          SizedBox(width: 2.w),
+          Icon(
+            Icons.expand_more_rounded,
+            color: AppColors.accentCyan,
+            size: 18.r,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Shared settings pieces (also used by DashCamSettingsScreen) ───────────
+
+/// Screen header of the settings pages: cyan back arrow (44px+ target, with
+/// a tooltip) and a bold title.
+class SettingsHeader extends StatelessWidget {
+  const SettingsHeader({super.key, required this.title, required this.onBack});
+
+  final String title;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(6.w, 8.h, 16.w, 10.h),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: onBack,
+            icon: Icon(
+              Icons.arrow_back,
+              color: AppColors.accentCyan,
+              size: 24.r,
+            ),
+          ),
+          SizedBox(width: 2.w),
+          Expanded(child: KitHeader(title)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A titled group of [SettingsTile]s in one [KitCard], split by hairlines.
+class SettingsSection extends StatelessWidget {
+  const SettingsSection({
+    super.key,
+    required this.title,
+    required this.children,
+    this.accent,
+    this.color,
+  });
+
+  final String title;
+  final List<Widget> children;
+  final Color? accent;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsetsDirectional.only(start: 6.w, bottom: 8.h),
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+        ),
+        KitCard(
+          padding: EdgeInsets.zero,
+          accent: accent,
+          color: color,
+          child: Column(
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 66.w,
+                    color: KitColors.line,
+                  ),
+                children[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Direction-aware "opens something" chevron.
+class SettingsChevron extends StatelessWidget {
+  const SettingsChevron({super.key, this.color = AppColors.textSecondary});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) =>
+      Icon(Icons.chevron_right_rounded, color: color, size: 22.r);
+}
+
+/// One settings row: line-icon badge, title, optional subtitle and a
+/// trailing control. The whole row is the tap target (min 60px tall).
+class SettingsTile extends StatelessWidget {
+  const SettingsTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.tone = KitTone.cyan,
+    this.titleColor,
+    this.enabled = true,
+    this.toggled,
+  });
+
+  /// A row that opens another page / shows a message.
+  factory SettingsTile.link({
+    Key? key,
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+  }) => SettingsTile(
+    key: key,
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    trailing: const SettingsChevron(),
+    onTap: onTap,
+  );
+
+  /// A row with an on/off switch; tapping anywhere on it flips the value.
+  /// [onChanged] null = disabled (dimmed, ignores taps).
+  factory SettingsTile.toggle({
+    Key? key,
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required bool value,
+    required void Function(bool)? onChanged,
+  }) => SettingsTile(
+    key: key,
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    // The row itself dims when disabled; the switch stays at full opacity
+    // inside it so it is not dimmed twice.
+    trailing: SettingsSwitch(value: value),
+    onTap: onChanged == null ? null : () => onChanged(!value),
+    enabled: onChanged != null,
+    toggled: value,
+  );
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final KitTone tone;
+  final Color? titleColor;
+  final bool enabled;
+
+  /// Switch state for assistive tech (null = not a switch row).
+  final bool? toggled;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: 60.h),
+      child: Padding(
+        padding: EdgeInsetsDirectional.fromSTEB(14.w, 11.h, 12.w, 11.h),
+        child: Row(
+          children: [
+            KitIconBadge(
+              icon,
+              tone: enabled ? tone : KitTone.neutral,
+              size: 38,
+            ),
+            SizedBox(width: 14.w),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: AppTextStyles.body.copyWith(
+                      fontWeight: FontWeight.w600,
+                      height: 1.3,
+                      color: titleColor ?? AppColors.textLight,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    SizedBox(height: 2.h),
+                    Text(
+                      subtitle!,
+                      style: AppTextStyles.label.copyWith(
+                        fontWeight: FontWeight.w400,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailing != null) ...[SizedBox(width: 10.w), trailing!],
+          ],
+        ),
+      ),
+    );
+    if (onTap != null || !enabled) {
+      row = InkWell(onTap: enabled ? onTap : null, child: row);
+    }
+    if (!enabled) row = Opacity(opacity: 0.45, child: row);
+    return MergeSemantics(
+      child: Semantics(
+        button: onTap != null && toggled == null,
+        toggled: toggled,
+        enabled: onTap != null || toggled != null ? enabled : null,
+        child: row,
+      ),
+    );
+  }
+}
+
+/// The app's one switch ([KitSwitch]): cyan track with a white knob when
+/// on, a raised grey track when off. Purely visual: the enclosing
+/// [SettingsTile] (or card) handles taps and announces the toggled state.
+class SettingsSwitch extends StatelessWidget {
+  const SettingsSwitch({super.key, required this.value, this.enabled = true});
+
+  final bool value;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) =>
+      KitSwitch(value: value, enabled: enabled);
 }
 
 /// A plain summary of what this version of the app keeps on the device and
@@ -727,61 +743,64 @@ class _DataPrivacyPage extends StatelessWidget {
   const _DataPrivacyPage();
 
   static const _sections = [
-    ('🔐', 'dp_secure_title', 'dp_secure_body'),
-    ('📱', 'dp_local_title', 'dp_local_body'),
-    ('☁️', 'dp_server_title', 'dp_server_body'),
-    ('🌐', 'dp_lookup_title', 'dp_lookup_body'),
-    ('🚪', 'dp_signout_title', 'dp_signout_body'),
+    (Icons.lock_outline_rounded, 'dp_secure_title', 'dp_secure_body'),
+    (Icons.phone_android_rounded, 'dp_local_title', 'dp_local_body'),
+    (Icons.cloud_outlined, 'dp_server_title', 'dp_server_body'),
+    (Icons.travel_explore_rounded, 'dp_lookup_title', 'dp_lookup_body'),
+    (Icons.logout_rounded, 'dp_signout_title', 'dp_signout_body'),
   ];
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.backgroundDark, AppColors.backgroundDarkBlue],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
             children: [
               Padding(
-                padding: EdgeInsets.all(20.r),
+                padding: EdgeInsetsDirectional.fromSTEB(6.w, 8.h, 16.w, 10.h),
                 child: Row(
                   children: [
                     const BackButton(color: AppColors.accentCyan),
-                    Expanded(
-                      child: Text(
-                        context.tr('data_privacy'),
-                        style: TextStyle(
-                          fontSize: 24.sp,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textLight,
-                        ),
-                      ),
-                    ),
+                    SizedBox(width: 2.w),
+                    Expanded(child: KitHeader(context.tr('data_privacy'))),
                   ],
                 ),
               ),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 20.h),
+                  padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 24.h),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        context.tr('dp_intro'),
-                        style: TextStyle(
-                          fontSize: 14.sp,
-                          color: AppColors.textLight.withValues(alpha: 0.7),
+                      KitCard(
+                        accent: AppColors.accentCyan,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const KitIconBadge(
+                              Icons.shield_outlined,
+                              bordered: true,
+                            ),
+                            SizedBox(width: 14.w),
+                            Expanded(
+                              child: Text(
+                                context.tr('dp_intro'),
+                                style: AppTextStyles.body.copyWith(
+                                  fontSize: 14.sp,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      SizedBox(height: 15.h),
-                      for (final (icon, title, body) in _sections)
+                      SizedBox(height: 12.h),
+                      for (final (icon, title, body) in _sections) ...[
                         _buildSection(context, icon, title, body),
+                        SizedBox(height: 10.h),
+                      ],
                     ],
                   ),
                 ),
@@ -795,43 +814,36 @@ class _DataPrivacyPage extends StatelessWidget {
 
   Widget _buildSection(
     BuildContext context,
-    String icon,
+    IconData icon,
     String titleKey,
     String bodyKey,
   ) {
-    return Container(
-      width: double.infinity,
-      margin: EdgeInsets.only(bottom: 12.h),
-      padding: EdgeInsets.all(18.r),
-      decoration: BoxDecoration(
-        color: AppColors.white.withValues(alpha: 0.05),
-        border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
-        borderRadius: BorderRadius.circular(15.r),
-      ),
+    return KitCard(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(icon, style: TextStyle(fontSize: 24.sp)),
-          SizedBox(width: 15.w),
+          KitIconBadge(icon, size: 38),
+          SizedBox(width: 14.w),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  context.tr(titleKey),
-                  style: TextStyle(
-                    fontSize: 16.sp,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textLight,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    context.tr(titleKey),
+                    style: AppTextStyles.body.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                SizedBox(height: 6.h),
+                SizedBox(height: 4.h),
                 Text(
                   context.tr(bodyKey),
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    height: 1.4,
-                    color: AppColors.textLight.withValues(alpha: 0.7),
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w400,
+                    height: 1.55,
+                    color: AppColors.textSecondary,
                   ),
                 ),
               ],

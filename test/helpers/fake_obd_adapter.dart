@@ -4,6 +4,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:mockito/mockito.dart';
 import 'package:mycar/core/services/dtc_repository.dart';
 import 'package:mycar/core/services/obd_adapter.dart';
+import 'package:mycar/core/services/obd_modules.dart';
 
 /// Reusable mock for [BluetoothDevice].
 /// [FakeOBDAdapter] ignores the device object, so this only needs to satisfy
@@ -38,6 +39,24 @@ class FakeOBDAdapter implements OBDAdapter {
 
   /// When true, [clearDtcs] returns false.
   bool clearShouldFail = false;
+
+  /// Returned by [getVin].
+  String? vinToReturn;
+
+  /// Returned by [scanModules].
+  List<ModuleScanResult> moduleResults = [];
+
+  /// Profile of the last [scanModules] call.
+  VehicleProfile? scannedProfile;
+
+  /// Returned by [setCentralLocking]; 'unreachable' by default so a test
+  /// has to opt in to a lock that works.
+  CommandResult lockResult = const CommandResult(
+    CommandStatus.unreachable,
+  );
+
+  /// Every [setCentralLocking] call, as its `lock` argument.
+  final List<bool> lockCommands = [];
 
   // ── Observation flags (check after the test) ─────────────────────────────
 
@@ -137,7 +156,56 @@ class FakeOBDAdapter implements OBDAdapter {
   }
 
   @override
-  Future<String?> getVin() async => null;
+  Future<String?> getVin() async => vinToReturn;
+
+  @override
+  Future<List<ModuleScanResult>> scanModules(VehicleProfile profile) async {
+    scannedProfile = profile;
+    return List.of(moduleResults);
+  }
+
+  @override
+  Future<List<int>?> readModuleData(ModuleAddress address, int did) async =>
+      null;
+
+  /// Returned by [readLockStatus]; null = unknown, as on a car that does
+  /// not answer.
+  Map<CarLock, DoorLock>? lockStatusToReturn;
+
+  /// Returned by [runAction], and every action run recorded.
+  CommandResult actionResult = const CommandResult(
+    CommandStatus.unreachable,
+  );
+  final List<CarAction> actionsRun = [];
+
+  @override
+  Future<Map<CarLock, DoorLock>?> readLockStatus(VehicleProfile profile) async =>
+      lockStatusToReturn;
+
+  /// Returned by [readServiceData].
+  Map<int, List<int>> serviceDataToReturn = const {};
+
+  @override
+  Future<Map<int, List<int>>> readServiceData(VehicleProfile profile) async =>
+      serviceDataToReturn;
+
+  @override
+  Future<CommandResult> runAction(
+    VehicleProfile profile,
+    CarAction action,
+  ) async {
+    actionsRun.add(action);
+    return actionResult;
+  }
+
+  @override
+  Future<CommandResult> setCentralLocking(
+    VehicleProfile profile, {
+    required bool lock,
+  }) async {
+    lockCommands.add(lock);
+    return lockResult;
+  }
 
   @override
   Future<Map<String, String>> getFreezeFrame() async => {};

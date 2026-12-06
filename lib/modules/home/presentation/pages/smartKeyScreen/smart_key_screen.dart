@@ -1,9 +1,21 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/obd_service.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 
+/// Smart key: lock / unlock, engine and quick actions.
+///
+/// Lock and unlock are real where the car's maker has a diagnostic locking
+/// command ([VehicleProfile.centralLocking]) and the adapter is connected:
+/// the command goes to the module that drives the lock motors, and the
+/// screen only moves to the new state once that module confirms it. Engine
+/// start and the quick actions have no such command and stay a demo.
 class SmartKeyScreen extends StatefulWidget {
   const SmartKeyScreen({super.key});
 
@@ -17,10 +29,34 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
   bool engineRunning = false;
   late AnimationController _pulseController;
 
-  static const Color _successGreen = Color(0xFF00E676);
-  static const Color _successGreenDark = Color(0xFF00C853);
-  static const Color _orangeDark = Color(0xFFFF5722);
-  static const Color _blueDark = Color(0xFF0066FF);
+  /// VIN of the connected car; the maker's locking command is looked up
+  /// from it. Null until read (or when no adapter is connected).
+  String? _vin;
+
+  /// This car's maker has a locking command we know how to send.
+  bool _canActuate = false;
+
+  /// The manufacturer actions this car can actually be asked to do. Empty
+  /// without a link, so the screen never offers a button that does
+  /// nothing.
+  Set<CarAction> _actions = const {};
+
+  /// A command is in flight: the buttons must not queue a second one.
+  bool _busy = false;
+
+  /// What the car says each lock is doing, when it can be read. Null means
+  /// unknown — shown as such, never guessed.
+  Map<CarLock, DoorLock>? _locks;
+
+  /// All locks shut, per [_locks]; null while unknown.
+  bool? get _allShut {
+    final locks = _locks;
+    if (locks == null || locks.isEmpty) return null;
+    // The rear screen is not a door and some cars never report it.
+    return locks.entries
+        .where((e) => e.key != CarLock.rearScreen)
+        .every((e) => e.value.isShut);
+  }
 
   @override
   void initState() {
@@ -29,6 +65,34 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
       duration: const Duration(seconds: 2),
       vsync: this,
     )..repeat();
+    _loadVin();
+  }
+
+  /// Reads the VIN once, to decide whether the buttons are real on this
+  /// car. A failure just leaves the screen in demo mode.
+  Future<void> _loadVin() async {
+    if (!OBDService.instance.isInitialized) return;
+    final vin = await OBDService.instance.getVin();
+    if (!mounted) return;
+    setState(() {
+      _vin = vin;
+      _canActuate = VehicleProfile.forVin(vin)?.centralLocking != null;
+      _actions = OBDService.instance.availableActions(vin);
+    });
+    await _refreshLocks();
+  }
+
+  /// Asks the car what its locks are actually doing. The screen follows
+  /// this rather than the last button pressed, so a door that did not lock
+  /// shows up.
+  Future<void> _refreshLocks() async {
+    final locks = await OBDService.instance.readLockStatus(_vin);
+    if (!mounted) return;
+    setState(() {
+      _locks = locks;
+      final shut = _allShut;
+      if (shut != null) isLocked = shut;
+    });
   }
 
   @override
@@ -37,38 +101,173 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     super.dispose();
   }
 
+  void _lock() => _setLocked(true);
+
+  void _unlock() => _setLocked(false);
+
+  /// Sends the maker's lock / unlock command and moves the screen only if
+  /// the car confirms it — the doors are the truth here, not the button
+  /// that was pressed. Without a connected adapter or a known command the
+  /// screen says so instead of animating a lock that did not happen.
+  Future<void> _setLocked(bool lock) async {
+    if (_busy) return;
+    // Demo mode — no adapter, or a maker with no known locking command.
+    // The controls still animate, as this screen has always done and as
+    // the "Demo" chip in the header promises, but say once why nothing
+    // reached the car rather than let the animation imply it did.
+    final connected = OBDService.instance.isInitialized;
+    if (!connected || !_canActuate) {
+      setState(() {
+        isLocked = lock;
+        if (lock) engineRunning = false;
+      });
+      _say(
+        context.tr(
+          connected ? 'smart_key_unsupported_car' : 'smart_key_need_adapter',
+        ),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    final result = await OBDService.instance.setCentralLocking(
+      _vin,
+      lock: lock,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (result.ok) {
+        isLocked = lock;
+        if (lock) engineRunning = false;
+      }
+    });
+    _say(
+      result.ok
+          ? context.tr(lock ? 'smart_key_done_lock' : 'smart_key_done_unlock')
+          : [
+              context.tr('smart_key_rejected'),
+              ?result.detail,
+            ].join('\n\n'),
+    );
+    // The module confirmed the command; the locks themselves are the
+    // truth, so read them back — a door that did not actually lock then
+    // corrects the screen.
+    if (result.ok) await _refreshLocks();
+  }
+
+  /// Runs one manufacturer action and reports exactly what came back.
+  Future<void> _runAction(CarAction action) async {
+    if (_busy) return;
+    if (!OBDService.instance.isInitialized) {
+      _say(context.tr('smart_key_need_adapter'));
+      return;
+    }
+    // Closing the windows moves glass that can trap a hand: it is the one
+    // action here worth stopping for, so ask first.
+    if (action == CarAction.windowsClose && !await _confirmWindowsClose()) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = true);
+    _say(context.tr('action_running'));
+    final result = await OBDService.instance.runAction(_vin, action);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _say(
+      switch (result.status) {
+        CommandStatus.done => context.tr('action_done'),
+        CommandStatus.unsupported => context.tr('smart_key_unsupported_car'),
+        _ => [
+          context.tr('smart_key_rejected'),
+          ?result.detail,
+        ].join('\n\n'),
+      },
+    );
+  }
+
+  Future<bool> _confirmWindowsClose() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: KitColors.card,
+          title: Text(
+            dialogContext.tr('windows_close_title'),
+            style: AppTextStyles.title,
+          ),
+          content: Text(
+            dialogContext.tr('windows_close_body'),
+            style: AppTextStyles.caption,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(dialogContext.tr('cancel')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(dialogContext.tr('send_it')),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  static const _actionIcons = {
+    CarAction.findCar: Icons.location_searching_rounded,
+    CarAction.windowsOpen: Icons.keyboard_double_arrow_down_rounded,
+    CarAction.windowsClose: Icons.keyboard_double_arrow_up_rounded,
+    CarAction.wipersFront: Icons.water_drop_outlined,
+    CarAction.steeringWheelHeater: Icons.trip_origin_rounded,
+    CarAction.seatHeaterPassenger: Icons.airline_seat_recline_normal_rounded,
+    CarAction.interiorLight: Icons.lightbulb_outline_rounded,
+    CarAction.wipersRear: Icons.water_drop_rounded,
+    CarAction.washerRear: Icons.shower_outlined,
+    CarAction.mirrorSelfTest: Icons.flip_rounded,
+    CarAction.parkingHeaterOn: Icons.local_fire_department_outlined,
+    CarAction.parkingHeaterOff: Icons.fireplace_outlined,
+  };
+
+  void _say(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+  }
+
+  void _toggleEngine() {
+    if (!isLocked) setState(() => engineRunning = !engineRunning);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              AppColors.backgroundDark,
-              AppColors.backgroundDarkBlue,
-            ],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
+        navy: true,
         child: SafeArea(
           child: Column(
             children: [
               _buildHeader(),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.all(20.r),
+                  padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 24.h),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildCarImage(),
-                      SizedBox(height: 40.h),
-                      _buildLockButton(),
-                      SizedBox(height: 20.h),
-                      _buildUnlockButton(),
-                      SizedBox(height: 20.h),
+                      SizedBox(height: 16.h),
+                      _buildLockControls(),
+                      SizedBox(height: 12.h),
                       _buildEngineButton(),
-                      SizedBox(height: 40.h),
+                      SizedBox(height: 24.h),
                       _buildQuickActions(),
+                      SizedBox(height: 16.h),
+                      _buildDemoNotice(),
                     ],
                   ),
                 ),
@@ -82,58 +281,127 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
 
   Widget _buildHeader() {
     return Padding(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsetsDirectional.fromSTEB(4.w, 8.h, 16.w, 8.h),
       child: Row(
         children: [
           IconButton(
-            icon: Icon(Icons.arrow_back, color: AppColors.accentCyan),
+            tooltip: context.tr('back'),
+            icon: const Icon(Icons.arrow_back, color: AppColors.accentCyan),
             onPressed: () => Navigator.pop(context),
           ),
+          // "Live" only when lock / unlock really reach the car: a
+          // connected adapter and a maker whose locking command we know.
+          // Otherwise say "Demo" rather than imply the buttons do
+          // something — engine start never does.
           Expanded(
-            child: Text(
+            child: KitHeader(
               context.tr('smart_key_title'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 24.sp,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textLight,
+              trailing: KitChip(
+                context.tr(_canActuate ? 'smart_key_live' : 'smart_key_demo'),
+                tone: _canActuate ? KitTone.ok : KitTone.warn,
               ),
             ),
           ),
-          SizedBox(width: 8.w),
-          // No remote-key link exists (OBD-II cannot lock doors or start the
-          // engine, and there is no BLE key integration), so the controls
-          // below only animate locally. Say so instead of claiming
-          // "Connected".
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-            decoration: BoxDecoration(
-              color: AppColors.white.withValues(alpha: 0.05),
-              border: Border.all(
-                color: AppColors.textLight.withValues(alpha: 0.4),
+        ],
+      ),
+    );
+  }
+
+  /// Car hero: glow follows the state (locked = green, unlocked = yellow),
+  /// lock overlay while locked, power badge while the engine runs.
+  Widget _buildCarImage() {
+    final tone = isLocked ? KitTone.ok : KitTone.warn;
+    return KitCard(
+      padding: EdgeInsets.fromLTRB(16.w, 18.h, 16.w, 16.h),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 150.h,
+            child: AnimatedBuilder(
+              animation: _pulseController,
+              builder: (context, child) {
+                final t = _pulseController.value;
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: 150.r,
+                      height: 150.r,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            tone.solid.withValues(alpha: 0.10 + t * 0.08),
+                            tone.solid.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                    child!,
+                  ],
+                );
+              },
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(
+                    Icons.directions_car_rounded,
+                    size: 120.r,
+                    color: AppColors.accentCyan.withValues(alpha: 0.45),
+                  ),
+                  if (isLocked)
+                    Container(
+                      padding: EdgeInsets.all(10.r),
+                      decoration: BoxDecoration(
+                        color: KitColors.card,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: KitTone.ok.solid.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.lock,
+                        size: 30.r,
+                        color: KitTone.ok.color,
+                      ),
+                    ),
+                  if (engineRunning)
+                    PositionedDirectional(
+                      top: 0,
+                      end: 0,
+                      child: Container(
+                        padding: EdgeInsets.all(8.r),
+                        decoration: BoxDecoration(
+                          color: KitTone.cyan.soft,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppColors.accentCyan),
+                        ),
+                        child: Icon(
+                          Icons.power_settings_new,
+                          color: AppColors.accentCyan,
+                          size: 20.r,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              borderRadius: BorderRadius.circular(20.r),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+          ),
+          SizedBox(height: 12.h),
+          Semantics(
+            liveRegion: true,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8.w,
+              runSpacing: 6.h,
               children: [
-                Container(
-                  width: 8.w,
-                  height: 8.h,
-                  decoration: BoxDecoration(
-                    color: AppColors.textLight.withValues(alpha: 0.5),
-                    shape: BoxShape.circle,
-                  ),
+                KitChip(
+                  context.tr(isLocked ? 'locked' : 'unlocked'),
+                  tone: tone,
                 ),
-                SizedBox(width: 6.w),
-                Text(
-                  context.tr('smart_key_demo'),
-                  style: TextStyle(
-                    fontSize: 12.sp,
-                    color: AppColors.textLight.withValues(alpha: 0.8),
-                    fontWeight: FontWeight.w600,
-                  ),
+                KitChip(
+                  context.tr(engineRunning ? 'engine_on' : 'engine_off'),
+                  tone: engineRunning ? KitTone.cyan : KitTone.neutral,
                 ),
               ],
             ),
@@ -143,274 +411,200 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     );
   }
 
-  Widget _buildCarImage() {
-    return AnimatedBuilder(
-      animation: _pulseController,
-      builder: (context, child) {
-        return Container(
-          width: 300.w,
-          height: 200.h,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(30.r),
-            boxShadow: [
-              BoxShadow(
-                color: (isLocked ? AppColors.accentOrange : _successGreen)
-                    .withValues(alpha: 0.3 + (_pulseController.value * 0.2)),
-                blurRadius: 40,
-                spreadRadius: 10,
+  /// Lock and unlock side by side; the current state is highlighted.
+  Widget _buildLockControls() {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _buildLockTile(
+              icon: Icons.lock,
+              label: context.tr('lock'),
+              tone: KitTone.ok,
+              active: isLocked,
+              onTap: _lock,
+            ),
+          ),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: _buildLockTile(
+              icon: Icons.lock_open,
+              label: context.tr('unlock'),
+              tone: KitTone.warn,
+              active: !isLocked,
+              onTap: _unlock,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLockTile({
+    required IconData icon,
+    required String label,
+    required KitTone tone,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      excludeSemantics: true,
+      child: KitCard(
+        onTap: onTap,
+        accent: active ? tone.solid : null,
+        color: active ? Color.alphaBlend(tone.soft, KitColors.card) : null,
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 16.h),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            KitIconBadge(icon, tone: active ? tone : KitTone.neutral, size: 46),
+            SizedBox(height: 10.h),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.body.copyWith(
+                fontWeight: FontWeight.w700,
+                color: active ? tone.color : AppColors.textLight,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Start (cyan) / stop (raised). Disabled while locked, with the reason.
+  Widget _buildEngineButton() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isLocked)
+          _DisabledEngineButton(label: context.tr('start_engine'))
+        else
+          KitButton(
+            label: engineRunning
+                ? context.tr('stop_engine')
+                : context.tr('start_engine'),
+            icon: Icons.power_settings_new,
+            variant: engineRunning
+                ? KitButtonVariant.raised
+                : KitButtonVariant.cyan,
+            onPressed: _toggleEngine,
+          ),
+        if (isLocked) ...[
+          SizedBox(height: 8.h),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 14.r,
+                color: AppColors.textSecondary,
+              ),
+              SizedBox(width: 6.w),
+              Flexible(
+                child: Text(
+                  context.tr('smart_key_unlock_first'),
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.caption.copyWith(
+                    fontSize: 12.sp,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
               ),
             ],
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(30.r),
-            child: Stack(
-              children: [
-                Center(
-                  child: Icon(
-                    Icons.directions_car,
-                    size: 120.r,
-                    color: AppColors.accentCyan.withValues(alpha: 0.5),
-                  ),
-                ),
-                if (isLocked)
-                  Center(
-                    child: Icon(
-                      Icons.lock,
-                      size: 60.r,
-                      color: AppColors.accentOrange,
-                    ),
-                  ),
-                if (engineRunning)
-                  PositionedDirectional(
-                    top: 20,
-                    end: 20,
-                    child: Container(
-                      padding: EdgeInsets.all(10.r),
-                      decoration: BoxDecoration(
-                        color: _successGreen.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _successGreen,
-                          width: 2,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.power_settings_new,
-                        color: _successGreen,
-                        size: 24.r,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildLockButton() {
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          isLocked = true;
-          engineRunning = false;
-        });
-      },
-      child: Container(
-        width: double.infinity,
-        padding: EdgeInsets.all(25.r),
-        decoration: BoxDecoration(
-          gradient: isLocked
-              ? const LinearGradient(
-                  colors: [AppColors.accentOrange, _orangeDark],
-                )
-              : null,
-          color: isLocked ? null : AppColors.white.withValues(alpha: 0.05),
-          border: Border.all(
-            color: isLocked
-                ? AppColors.transparent
-                : AppColors.accentCyan.withValues(alpha: 0.2),
-          ),
-          borderRadius: BorderRadius.circular(20.r),
-          boxShadow: isLocked
-              ? [
-                  BoxShadow(
-                    color: AppColors.accentOrange.withValues(alpha: 0.4),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.lock,
-              color: isLocked ? AppColors.white : AppColors.textLight,
-              size: 32.r,
-            ),
-            SizedBox(width: 15.w),
-            Text(
-              context.tr('lock'),
-              style: TextStyle(
-                fontSize: 20.sp,
-                fontWeight: FontWeight.w700,
-                color: isLocked ? AppColors.white : AppColors.textLight,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildUnlockButton() {
-    return GestureDetector(
-      onTap: () {
-        setState(() => isLocked = false);
-      },
-      child: Container(
-        width: double.infinity,
-        padding: EdgeInsets.all(25.r),
-        decoration: BoxDecoration(
-          gradient: !isLocked
-              ? const LinearGradient(
-                  colors: [_successGreen, _successGreenDark],
-                )
-              : null,
-          color: !isLocked ? null : AppColors.white.withValues(alpha: 0.05),
-          border: Border.all(
-            color: !isLocked
-                ? AppColors.transparent
-                : AppColors.accentCyan.withValues(alpha: 0.2),
-          ),
-          borderRadius: BorderRadius.circular(20.r),
-          boxShadow: !isLocked
-              ? [
-                  BoxShadow(
-                    color: _successGreen.withValues(alpha: 0.4),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.lock_open,
-              color: !isLocked ? AppColors.white : AppColors.textLight,
-              size: 32.r,
-            ),
-            SizedBox(width: 15.w),
-            Text(
-              context.tr('unlock'),
-              style: TextStyle(
-                fontSize: 20.sp,
-                fontWeight: FontWeight.w700,
-                color: !isLocked ? AppColors.white : AppColors.textLight,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEngineButton() {
-    return GestureDetector(
-      onTap: () {
-        if (!isLocked) {
-          setState(() => engineRunning = !engineRunning);
-        }
-      },
-      child: Container(
-        width: double.infinity,
-        padding: EdgeInsets.all(25.r),
-        decoration: BoxDecoration(
-          gradient: engineRunning
-              ? const LinearGradient(
-                  colors: [AppColors.accentCyan, _blueDark],
-                )
-              : null,
-          color: engineRunning ? null : AppColors.white.withValues(alpha: 0.05),
-          border: Border.all(
-            color: engineRunning
-                ? AppColors.transparent
-                : AppColors.accentCyan.withValues(alpha: 0.2),
-          ),
-          borderRadius: BorderRadius.circular(20.r),
-          boxShadow: engineRunning
-              ? [
-                  BoxShadow(
-                    color: AppColors.accentCyan.withValues(alpha: 0.4),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.power_settings_new,
-              color: engineRunning
-                  ? AppColors.white
-                  : AppColors.textLight.withValues(
-                      alpha: isLocked ? 0.3 : 1,
-                    ),
-              size: 32.r,
-            ),
-            SizedBox(width: 15.w),
-            Text(
-              engineRunning ? context.tr('stop_engine') : context.tr('start_engine'),
-              style: TextStyle(
-                fontSize: 20.sp,
-                fontWeight: FontWeight.w700,
-                color: engineRunning
-                    ? AppColors.white
-                    : AppColors.textLight.withValues(
-                        alpha: isLocked ? 0.3 : 1,
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
+        ],
+      ],
     );
   }
 
   Widget _buildQuickActions() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          context.tr('quick_actions'),
-          style: TextStyle(
-            fontSize: 18.sp,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textLight,
+        Semantics(
+          header: true,
+          child: Text(
+            context.tr('quick_actions'),
+            style: AppTextStyles.title.copyWith(fontWeight: FontWeight.w700),
           ),
         ),
-        SizedBox(height: 15.h),
+        SizedBox(height: 10.h),
+        // Two per row, in the enum's order, and only what this car can
+        // actually do. Climate is always a demo tile: no maker exposes a
+        // "switch the air conditioning on" command over diagnostics.
+        ..._actionRows(),
+      ],
+    );
+  }
+
+  /// The action tiles, two to a row: this car's own actions first, then
+  /// the climate tile, which never reaches a car.
+  List<Widget> _actionRows() {
+    // Connected, the tiles are exactly what this car can be asked to do.
+    // With no adapter there is nothing to ask, so the screen shows them
+    // all as a demo — the same way the lock controls still move — and a
+    // tap says to connect one.
+    final offered = OBDService.instance.isInitialized
+        ? _actions
+        : CarAction.values.toSet();
+    final tiles = <Widget>[
+      for (final action in CarAction.values)
+        if (offered.contains(action))
+          _buildQuickAction(
+            _actionIcons[action]!,
+            context.tr('action_${action.name}'),
+            () => _runAction(action),
+          ),
+      _buildQuickAction(
+        Icons.ac_unit_rounded,
+        context.tr('climate'),
+        _showUnavailable,
+      ),
+    ];
+    return [
+      for (var i = 0; i < tiles.length; i += 2) ...[
+        if (i > 0) SizedBox(height: 10.h),
         Row(
           children: [
-            _buildQuickAction(
-              Icons.ac_unit,
-              context.tr('climate'),
-              _showUnavailable,
-            ),
-            SizedBox(width: 15.w),
-            _buildQuickAction(
-              Icons.local_parking,
-              context.tr('find_car'),
-              _showUnavailable,
-            ),
+            tiles[i],
+            SizedBox(width: 10.w),
+            // Keep the last odd tile half width rather than stretched.
+            if (i + 1 < tiles.length) tiles[i + 1] else const Spacer(),
           ],
+        ),
+      ],
+    ];
+  }
+
+  Widget _buildDemoNotice() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          Icons.info_outline_rounded,
+          size: 16.r,
+          color: AppColors.textSecondary,
+        ),
+        SizedBox(width: 8.w),
+        Expanded(
+          child: Text(
+            // Once lock and unlock really reach the car, "demo only" is
+            // no longer true of the whole screen — name what is still
+            // a demo instead.
+            context.tr(
+              _canActuate
+                  ? 'smart_key_live_notice'
+                  : 'smart_key_action_unavailable',
+            ),
+            style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+          ),
         ),
       ],
     );
@@ -428,31 +622,81 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
 
   Widget _buildQuickAction(IconData icon, String label, VoidCallback onTap) {
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: EdgeInsets.all(20.r),
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.05),
-            border: Border.all(
-              color: AppColors.accentCyan.withValues(alpha: 0.2),
-            ),
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-          child: Column(
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: KitCard(
+          onTap: onTap,
+          padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 14.h),
+          child: Row(
             children: [
-              Icon(icon, color: AppColors.accentCyan, size: 32.r),
-              SizedBox(height: 10.h),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14.sp,
-                  color: AppColors.textLight,
-                  fontWeight: FontWeight.w600,
+              KitIconBadge(icon, size: 38),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The engine button while the car is locked: clearly off (neutral fill,
+/// hairline outline, grey content) but readable: grey #9AA0A6 on #2D2D30 is
+/// about 5.3:1, unlike the old 45%-opacity cyan button.
+/// Same size as [KitButton]; announced as a disabled button.
+class _DisabledEngineButton extends StatelessWidget {
+  const _DisabledEngineButton({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: false,
+      label: label,
+      excludeSemantics: true,
+      child: Container(
+        height: math.max(52.h, 44),
+        padding: EdgeInsets.symmetric(horizontal: 16.w),
+        decoration: BoxDecoration(
+          color: KitColors.raised,
+          borderRadius: BorderRadius.circular(18.r),
+          border: Border.all(color: KitColors.line),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.power_settings_new,
+              size: 20.r,
+              color: AppColors.textSecondary,
+            ),
+            SizedBox(width: 8.w),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.body.copyWith(
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -19,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/localization/app_localizations.dart';
 import 'package:mycar/core/theme/app_theme.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/modeSelectionScreen/mode_selection_screen.dart';
 import 'package:mycar/modules/roadside/data/models/service_request.dart';
 import 'package:mycar/modules/roadside/data/models/service_type.dart';
@@ -110,7 +111,7 @@ void main() {
       tester,
       find.descendant(
         of: find.byType(LocationPickerScreen),
-        matching: find.byType(ElevatedButton),
+        matching: find.byType(KitButton),
       ),
     );
     await advance(tester, const Duration(milliseconds: 800));
@@ -243,7 +244,7 @@ void main() {
             tester,
             find.descendant(
               of: find.byType(RatingScreen),
-              matching: find.byType(ElevatedButton),
+              matching: find.byType(KitButton),
             ),
           );
           await advance(tester, const Duration(milliseconds: 800));
@@ -285,7 +286,7 @@ void main() {
             tester,
             find.descendant(
               of: find.byType(LocationPickerScreen),
-              matching: find.byType(ElevatedButton),
+              matching: find.byType(KitButton),
             ),
           );
           await advance(tester, const Duration(milliseconds: 800));
@@ -355,7 +356,7 @@ void main() {
           tester,
           find.descendant(
             of: find.byType(LocationPickerScreen),
-            matching: find.byType(ElevatedButton),
+            matching: find.byType(KitButton),
           ),
         );
         await advance(tester, const Duration(milliseconds: 800));

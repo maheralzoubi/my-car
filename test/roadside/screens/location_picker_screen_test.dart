@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mycar/core/network/api_exception.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/roadside/data/models/service_type.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_bloc.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_event.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_state.dart';
 import 'package:mycar/modules/roadside/presentation/pages/location_picker_screen.dart';
 import 'package:mycar/modules/roadside/presentation/pages/price_estimate_screen.dart';
+import 'package:mycar/modules/roadside/presentation/widgets/roadside_ui.dart';
 
 import 'roadside_screen_harness.dart';
 
@@ -28,9 +30,9 @@ void main() {
         bloc: bloc, screen: const LocationPickerScreen(), locale: locale);
   }
 
-  final confirmButton = find.byType(ElevatedButton);
-  ElevatedButton button(WidgetTester tester) =>
-      tester.widget<ElevatedButton>(confirmButton);
+  final confirmButton = find.byType(KitButton);
+  KitButton button(WidgetTester tester) =>
+      tester.widget<KitButton>(confirmButton);
   Finder buttonSpinner() => find.descendant(
       of: confirmButton, matching: find.byType(CircularProgressIndicator));
 
@@ -68,8 +70,8 @@ void main() {
     expect(find.byType(LocationPickerScreen, skipOffstage: false), findsNothing,
         reason: 'the picker is replaced by the estimate');
     expect(find.byType(PriceEstimateScreen), findsOneWidget);
-    // Total = backend price (80) + platform fee (5).
-    expect(find.text('\$85'), findsOneWidget);
+    // Total = the backend price (80), the whole amount due.
+    expect(find.text(roadsideMoney(80)), findsOneWidget);
   });
 
   testWidgets('a failed estimate shows the error, stays, and allows a retry',
@@ -102,7 +104,7 @@ void main() {
     repo.priceError = StateError('socket closed');
     await pumpPicker(tester, locale: kAr);
 
-    await tester.tap(find.text('Confirm Location'));
+    await tester.tap(find.text('تأكيد الموقع'));
     await settle(tester);
 
     expect(snackText(tester), 'حدث خطأ ما. يرجى المحاولة مرة أخرى.');
@@ -117,7 +119,7 @@ void main() {
     final back = find.byIcon(Icons.arrow_back_ios_new_rounded);
     expect(directionAt(tester, back), TextDirection.rtl);
     expect(tester.getCenter(back).dx, greaterThan(kPhoneSize.width / 2));
-    expect(tester.getCenter(find.text('Set Your Location')).dx,
+    expect(tester.getCenter(find.text('حدّد موقعك')).dx,
         lessThan(tester.getCenter(back).dx));
   });
 

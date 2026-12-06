@@ -5,15 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/services/maintenance_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/maintenanceScreen/maintenance_screen.dart';
 
 import 'helpers/screen_harness.dart';
 
 const _itemsKey = 'maintenance_v1';
 const _mileageKey = 'maintenance_mileage_v1';
-
-const _red = Color(0xFFFF1744);
-const _yellow = Color(0xFFFFD600);
 
 // Tall enough that all 7 default items are laid out (ListView.builder is
 // lazy) — used for tests that inspect every card.
@@ -66,19 +64,17 @@ Finder _statusPills([Locale l = en]) => find.byWidgetPredicate(
           w.data == tr('status_ok', l)),
 );
 
-/// Colours of the small dots drawn on item icons when due/overdue (the only
-/// [Positioned] widgets inside the list).
-Iterable<Color?> _dotColors(WidgetTester tester) => tester
-    .widgetList<Positioned>(
+/// Tones of the interval progress bars in the list — one per logged item,
+/// in the item's status color (crit = overdue, warn = due soon, ok).
+List<KitTone> _barTones(WidgetTester tester) => tester
+    .widgetList<KitProgressBar>(
       find.descendant(
         of: find.byType(ListView),
-        matching: find.byType(Positioned),
+        matching: find.byType(KitProgressBar),
       ),
     )
-    .map((p) {
-      final c = p.child as Container;
-      return (c.decoration as BoxDecoration).color;
-    });
+    .map((b) => b.tone)
+    .toList();
 
 void main() {
   setUpAll(loadAppFonts);
@@ -153,7 +149,7 @@ void main() {
   });
 
   group('never-serviced items', () {
-    testWidgets('show neutral styling: no status pill, no badge dot', (
+    testWidgets('show neutral styling: no status pill, no progress bar', (
       tester,
     ) async {
       _seed(mileage: 250000); // far past every interval — still unknown.
@@ -161,7 +157,7 @@ void main() {
 
       expect(_logButtons(), findsNWidgets(7));
       expect(_statusPills(), findsNothing);
-      expect(_dotColors(tester), isEmpty);
+      expect(_barTones(tester), isEmpty);
       expect(find.text(tr('never_serviced')), findsNWidgets(7));
     });
 
@@ -169,59 +165,64 @@ void main() {
       _seed(mileage: 250000);
       await _pump(tester, size: _tall);
 
-      final borders = tester
-          .widgetList<Container>(
-            find.descendant(
-              of: find.byType(ListView),
-              matching: find.byType(Container),
-            ),
-          )
-          .map((c) => c.decoration)
-          .whereType<BoxDecoration>()
-          .map((d) => d.border)
-          .whereType<Border>()
-          .map((b) => b.top.color.withValues(alpha: 1))
-          .toSet();
-      for (final status in const [_red, _yellow, Color(0xFF00E676)]) {
+      final cards = tester.widgetList<KitCard>(
+        find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(KitCard),
+        ),
+      );
+      expect(cards, hasLength(7));
+      for (final card in cards) {
         expect(
-          borders.contains(status),
-          isFalse,
-          reason: 'never-serviced card bordered with $status',
+          card.accent,
+          isNull,
+          reason: 'never-serviced card bordered with ${card.accent}',
         );
       }
     });
   });
 
   group('logged items', () {
-    testWidgets('overdue item shows the overdue pill and a red badge', (
+    testWidgets('overdue item shows the overdue pill and a red bar', (
       tester,
     ) async {
       _seed(mileage: 6000, items: {'oil': _logged(km: 0, daysAgo: 10)});
       await _pump(tester, size: _tall);
 
       expect(find.text(tr('status_overdue')), findsOneWidget);
-      expect(_dotColors(tester), [_red]);
+      expect(_barTones(tester), [KitTone.crit]);
       expect(find.text(tr('never_serviced')), findsNWidgets(6));
     });
 
-    testWidgets('due-soon item shows the due-soon pill and a yellow badge', (
+    testWidgets('due-soon item shows the due-soon pill and a yellow bar', (
       tester,
     ) async {
       _seed(mileage: 4900, items: {'oil': _logged(km: 0, daysAgo: 10)});
       await _pump(tester, size: _tall);
 
       expect(find.text(tr('status_due_soon')), findsOneWidget);
-      expect(_dotColors(tester), [_yellow]);
+      expect(_barTones(tester), [KitTone.warn]);
     });
 
-    testWidgets('item well within its interval shows OK and no badge', (
+    testWidgets('item well within its interval shows OK and a green bar', (
       tester,
     ) async {
       _seed(mileage: 1000, items: {'oil': _logged(km: 0, daysAgo: 10)});
       await _pump(tester, size: _tall);
 
       expect(find.text(tr('status_ok')), findsOneWidget);
-      expect(_dotColors(tester), isEmpty);
+      expect(_barTones(tester), [KitTone.ok]);
+    });
+
+    testWidgets('progress bar shows how much of the interval is used', (
+      tester,
+    ) async {
+      // Oil: 5000 km / 180 days. 2500 km and 10 days in → half used.
+      _seed(mileage: 2500, items: {'oil': _logged(km: 0, daysAgo: 10)});
+      await _pump(tester, size: _tall);
+
+      final bar = tester.widget<KitProgressBar>(find.byType(KitProgressBar));
+      expect(bar.value, closeTo(0.5, 0.001));
     });
 
     testWidgets('date-overdue item is overdue even with low mileage', (
@@ -299,7 +300,7 @@ void main() {
     testWidgets('shows the stored mileage', (tester) async {
       _seed(mileage: 48250);
       await _pump(tester);
-      expect(find.textContaining('48250'), findsOneWidget);
+      expect(find.textContaining('48,250'), findsOneWidget);
     });
 
     testWidgets('Set → save updates the card and persists', (tester) async {
@@ -317,7 +318,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.textContaining('75500'), findsOneWidget);
+      expect(find.textContaining('75,500'), findsOneWidget);
       expect(MaintenanceService.instance.currentMileageKm, 75500);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getDouble(_mileageKey), 75500);
@@ -366,7 +367,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(tr('status_overdue')), findsOneWidget);
-      expect(_dotColors(tester), [_red]);
+      expect(_barTones(tester), [KitTone.crit]);
     });
   });
 

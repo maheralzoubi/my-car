@@ -5,8 +5,35 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'obd_log.dart';
+import 'obd_modules.dart';
 
 // ── Data model ────────────────────────────────────────────────────────────────
+
+/// One live value of [OBDLiveData], so callers can ask whether the connected
+/// car provides it at all ([OBDLiveData.unsupported]).
+enum OBDReading {
+  rpm,
+  speed,
+  coolantTemp,
+  throttle,
+  fuelLevel,
+  engineLoad,
+  batteryVoltage,
+  oilTemp,
+  fuelTrimShortB1,
+  fuelTrimLongB1,
+  fuelTrimShortB2,
+  fuelTrimLongB2,
+  o2B1S1,
+  o2B1S2,
+  o2B2S1,
+  intakeAirTemp,
+  map,
+  timingAdvance,
+  lambdaB1S1,
+  fuelRailPressure,
+  acceleratorPedal,
+}
 
 class OBDLiveData {
   final double? rpm;
@@ -33,6 +60,40 @@ class OBDLiveData {
   final double? fuelRailPressureKpa; // PID 0123 — fuel rail gauge pressure (kPa) — diesel / GDI
   final double? acceleratorPedalPct; // PID 0149 — accelerator pedal position D (%)
 
+  /// Readings this car does not provide: its ECU does not advertise the PID,
+  /// or it never produced a value over several polls in which other PIDs
+  /// answered. Such a value stays null for the whole connection, so the UI
+  /// can say "not available" instead of a "--" that looks like "waiting".
+  /// Empty until the first poll (and in a default snapshot).
+  final Set<OBDReading> unsupported;
+
+  bool isUnsupported(OBDReading r) => unsupported.contains(r);
+
+  /// The value of [r], or null when there is none (yet).
+  double? valueOf(OBDReading r) => switch (r) {
+    OBDReading.rpm => rpm,
+    OBDReading.speed => speedKmh,
+    OBDReading.coolantTemp => coolantTempC,
+    OBDReading.throttle => throttlePct,
+    OBDReading.fuelLevel => fuelLevelPct,
+    OBDReading.engineLoad => engineLoad,
+    OBDReading.batteryVoltage => batteryVoltage,
+    OBDReading.oilTemp => oilTempC,
+    OBDReading.fuelTrimShortB1 => fuelTrimShortPct,
+    OBDReading.fuelTrimLongB1 => fuelTrimLongPct,
+    OBDReading.fuelTrimShortB2 => fuelTrimShortB2,
+    OBDReading.fuelTrimLongB2 => fuelTrimLongB2,
+    OBDReading.o2B1S1 => o2B1S1Voltage,
+    OBDReading.o2B1S2 => o2B1S2Voltage,
+    OBDReading.o2B2S1 => o2B2S1Voltage,
+    OBDReading.intakeAirTemp => intakeAirTempC,
+    OBDReading.map => mapKpa,
+    OBDReading.timingAdvance => timingAdvanceDeg,
+    OBDReading.lambdaB1S1 => lambdaB1S1,
+    OBDReading.fuelRailPressure => fuelRailPressureKpa,
+    OBDReading.acceleratorPedal => acceleratorPedalPct,
+  };
+
   const OBDLiveData({
     this.rpm,
     this.speedKmh,
@@ -55,6 +116,7 @@ class OBDLiveData {
     this.lambdaB1S1,
     this.fuelRailPressureKpa,
     this.acceleratorPedalPct,
+    this.unsupported = const {},
   });
 }
 
@@ -212,6 +274,50 @@ abstract class OBDAdapter {
   /// Vehicle Identification Number from mode 09 PID 02. Returns null when
   /// unsupported or when the response cannot be parsed to 17 chars.
   Future<String?> getVin();
+
+  /// Reads the fault codes of [profile]'s modules (ABS, airbag…) one by one
+  /// with UDS service 0x19 — the modules a standard scan ([getDtcs]) never
+  /// reaches. A module that answers but refuses the request is asked again
+  /// inside an extended diagnostic session. Empty when the link can't
+  /// address single modules (not 11-bit CAN, or an adapter without
+  /// ATSH / ATCRA).
+  Future<List<ModuleScanResult>> scanModules(VehicleProfile profile);
+
+  /// UDS ReadDataByIdentifier (service 0x22) of [did] on one module: the
+  /// data bytes after "62 + DID", or null when it didn't answer / refused.
+  Future<List<int>?> readModuleData(ModuleAddress address, int did);
+
+  /// Locks or unlocks the doors with [profile]'s manufacturer command
+  /// ([VehicleProfile.centralLocking]), if it has one.
+  ///
+  /// This drives a real actuator, so it reports exactly what the module
+  /// said instead of assuming success: the caller must not show the car as
+  /// locked on anything but [CommandStatus.done].
+  Future<CommandResult> setCentralLocking(
+    VehicleProfile profile, {
+    required bool lock,
+  });
+
+  /// Reads the state of every door lock, where [profile] says how
+  /// ([VehicleProfile.lockStatus]). Null when the maker has no such read,
+  /// the module did not answer, or the answer was not usable — the caller
+  /// must then say the state is unknown, not assume it.
+  Future<Map<CarLock, DoorLock>?> readLockStatus(VehicleProfile profile);
+
+  /// Reads [profile]'s service identifiers ([VehicleProfile.serviceData])
+  /// in one session: identifier to the bytes it answered with. An
+  /// identifier the module does not implement is absent, so an empty map
+  /// means nothing answered at all.
+  ///
+  /// Raw on purpose: BMW documents the fields inside its service record but
+  /// not their order, so the bytes are reported as they came rather than
+  /// decoded into service intervals that might be wrong.
+  Future<Map<int, List<int>>> readServiceData(VehicleProfile profile);
+
+  /// Runs [action] with [profile]'s commands for it
+  /// ([VehicleProfile.actions]). Reports what the first command that
+  /// failed said, or [CommandStatus.done] when every one was accepted.
+  Future<CommandResult> runAction(VehicleProfile profile, CarAction action);
 }
 
 // ── Production implementation ─────────────────────────────────────────────────
@@ -322,6 +428,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     _protocolReply = '';
     _pidSupport = null;
     _pidTimeouts.clear();
+    _answeredPolls = 0;
     // A different car may be on the other end now: never let the previous
     // car's values stand in for PIDs this one doesn't support.
     _lastData = const OBDLiveData();
@@ -434,6 +541,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     //   completes. Try CAN 11-bit 500k first (every 2008+ car, incl. Ford),
     //   then fall back to a full auto search with a long timeout.
     final can = await _tryProtocol('6', timeout: 5000);
+    _can11 = can.ok ? true : null;
     if (!can.ok) {
       final auto = await _tryProtocol('0', timeout: 20000);
       if (!auto.ok) await _throwEcuSilent(can.reply, auto.reply);
@@ -967,6 +1075,50 @@ class ProductionOBDAdapter implements OBDAdapter {
     return b.isNotEmpty ? b[0] * 100 / 255 : null;
   }
 
+  // ── Which readings the car has ─────────────────────────────────────────────
+
+  /// Polls in which at least one PID answered, this connection.
+  int _answeredPolls = 0;
+
+  /// A reading still without a value after this many answered polls is
+  /// reported as [OBDLiveData.unsupported] (it flips back if a value ever
+  /// arrives). Covers what the bitmaps can't: a PID that is advertised but
+  /// always answers NO DATA, a range whose bitmap was unreadable, or a PID
+  /// the adapter gave up on after repeated timeouts.
+  static const _pollsBeforeUnsupported = 3;
+
+  static const _readingPids = <OBDReading, int>{
+    OBDReading.rpm: 0x0C,
+    OBDReading.speed: 0x0D,
+    OBDReading.coolantTemp: 0x05,
+    OBDReading.throttle: 0x11,
+    OBDReading.fuelLevel: 0x2F,
+    OBDReading.engineLoad: 0x04,
+    OBDReading.oilTemp: 0x5C,
+    OBDReading.fuelTrimShortB1: 0x06,
+    OBDReading.fuelTrimLongB1: 0x07,
+    OBDReading.fuelTrimShortB2: 0x08,
+    OBDReading.fuelTrimLongB2: 0x09,
+    OBDReading.o2B1S1: 0x14,
+    OBDReading.o2B1S2: 0x15,
+    OBDReading.o2B2S1: 0x18,
+    OBDReading.intakeAirTemp: 0x0F,
+    OBDReading.map: 0x0B,
+    OBDReading.timingAdvance: 0x0E,
+  };
+
+  /// The support bitmaps already say the car has no such PID, so [r] is
+  /// never requested. Battery voltage is never ruled out here: without PID
+  /// 0142 it comes from the adapter (ATRV).
+  bool _ruledOut(OBDReading r) => switch (r) {
+    OBDReading.batteryVoltage => false,
+    OBDReading.lambdaB1S1 =>
+      _pidAdvertised(0x14) || !(_pidAdvertised(0x24) || _pidAdvertised(0x34)),
+    OBDReading.fuelRailPressure => !_pidAdvertised(0x23),
+    OBDReading.acceleratorPedal => !_pidAdvertised(0x49),
+    _ => !_pidSupported(_readingPids[r]!),
+  };
+
   // ── Live data ──────────────────────────────────────────────────────────────
 
   @override
@@ -990,37 +1142,71 @@ class ProductionOBDAdapter implements OBDAdapter {
   }
 
   Future<void> _poll() async {
-    if (!_connected || _initPhase) return;
+    if (!_connected || _initPhase || _moduleSession) return;
     // Skip this tick if a previous poll is still in progress.
     if (_polling) return;
     _polling = true;
     try {
       _pidSupport ??= await _readPidSupport();
+      // Same request order every poll.
+      final fresh = <OBDReading, double?>{
+        OBDReading.rpm: await _rpm(),
+        OBDReading.speed: await _speed(),
+        OBDReading.coolantTemp: await _coolant(),
+        OBDReading.throttle: await _throttle(),
+        OBDReading.fuelLevel: await _fuel(),
+        OBDReading.engineLoad: await _load(),
+        OBDReading.batteryVoltage: await _batteryVoltage(),
+        OBDReading.oilTemp: await _oilTemp(),
+        OBDReading.fuelTrimShortB1: await _fuelTrimShort(),
+        OBDReading.fuelTrimLongB1: await _fuelTrimLong(),
+        OBDReading.fuelTrimShortB2: await _fuelTrimShortB2(),
+        OBDReading.fuelTrimLongB2: await _fuelTrimLongB2(),
+        OBDReading.o2B1S1: await _o2B1S1(),
+        OBDReading.o2B1S2: await _o2B1S2(),
+        OBDReading.o2B2S1: await _o2B2S1(),
+        OBDReading.intakeAirTemp: await _intakeAirTemp(),
+        OBDReading.map: await _map(),
+        OBDReading.timingAdvance: await _timingAdvance(),
+        OBDReading.lambdaB1S1: await _lambdaB1S1(),
+        OBDReading.fuelRailPressure: await _fuelRailPressure(),
+        OBDReading.acceleratorPedal: await _acceleratorPedal(),
+      };
       // Fall back to the last known good value when a PID returns null
       // (unsupported sensor, transient timeout, etc.) so the UI never
       // flickers back to '--' after a value has been established.
+      double? v(OBDReading r) => fresh[r] ?? _lastData.valueOf(r);
+      // A poll in which nothing answered (link trouble) says nothing about
+      // which PIDs the car has.
+      if (fresh.values.any((x) => x != null)) _answeredPolls++;
       _lastData = OBDLiveData(
-        rpm:              (await _rpm())              ?? _lastData.rpm,
-        speedKmh:         (await _speed())            ?? _lastData.speedKmh,
-        coolantTempC:     (await _coolant())          ?? _lastData.coolantTempC,
-        throttlePct:      (await _throttle())         ?? _lastData.throttlePct,
-        fuelLevelPct:     (await _fuel())             ?? _lastData.fuelLevelPct,
-        engineLoad:       (await _load())             ?? _lastData.engineLoad,
-        batteryVoltage:   (await _batteryVoltage())   ?? _lastData.batteryVoltage,
-        oilTempC:         (await _oilTemp())          ?? _lastData.oilTempC,
-        fuelTrimShortPct: (await _fuelTrimShort())    ?? _lastData.fuelTrimShortPct,
-        fuelTrimLongPct:  (await _fuelTrimLong())     ?? _lastData.fuelTrimLongPct,
-        fuelTrimShortB2:  (await _fuelTrimShortB2())  ?? _lastData.fuelTrimShortB2,
-        fuelTrimLongB2:   (await _fuelTrimLongB2())   ?? _lastData.fuelTrimLongB2,
-        o2B1S1Voltage:    (await _o2B1S1())           ?? _lastData.o2B1S1Voltage,
-        o2B1S2Voltage:    (await _o2B1S2())           ?? _lastData.o2B1S2Voltage,
-        o2B2S1Voltage:    (await _o2B2S1())            ?? _lastData.o2B2S1Voltage,
-        intakeAirTempC:   (await _intakeAirTemp())     ?? _lastData.intakeAirTempC,
-        mapKpa:           (await _map())               ?? _lastData.mapKpa,
-        timingAdvanceDeg: (await _timingAdvance())     ?? _lastData.timingAdvanceDeg,
-        lambdaB1S1:       (await _lambdaB1S1())        ?? _lastData.lambdaB1S1,
-        fuelRailPressureKpa: (await _fuelRailPressure()) ?? _lastData.fuelRailPressureKpa,
-        acceleratorPedalPct: (await _acceleratorPedal()) ?? _lastData.acceleratorPedalPct,
+        rpm: v(OBDReading.rpm),
+        speedKmh: v(OBDReading.speed),
+        coolantTempC: v(OBDReading.coolantTemp),
+        throttlePct: v(OBDReading.throttle),
+        fuelLevelPct: v(OBDReading.fuelLevel),
+        engineLoad: v(OBDReading.engineLoad),
+        batteryVoltage: v(OBDReading.batteryVoltage),
+        oilTempC: v(OBDReading.oilTemp),
+        fuelTrimShortPct: v(OBDReading.fuelTrimShortB1),
+        fuelTrimLongPct: v(OBDReading.fuelTrimLongB1),
+        fuelTrimShortB2: v(OBDReading.fuelTrimShortB2),
+        fuelTrimLongB2: v(OBDReading.fuelTrimLongB2),
+        o2B1S1Voltage: v(OBDReading.o2B1S1),
+        o2B1S2Voltage: v(OBDReading.o2B1S2),
+        o2B2S1Voltage: v(OBDReading.o2B2S1),
+        intakeAirTempC: v(OBDReading.intakeAirTemp),
+        mapKpa: v(OBDReading.map),
+        timingAdvanceDeg: v(OBDReading.timingAdvance),
+        lambdaB1S1: v(OBDReading.lambdaB1S1),
+        fuelRailPressureKpa: v(OBDReading.fuelRailPressure),
+        acceleratorPedalPct: v(OBDReading.acceleratorPedal),
+        unsupported: {
+          for (final r in OBDReading.values)
+            if (v(r) == null &&
+                (_ruledOut(r) || _answeredPolls >= _pollsBeforeUnsupported))
+              r,
+        },
       );
       if (!_dataController.isClosed) _dataController.add(_lastData);
     } finally {
@@ -1154,6 +1340,471 @@ class ProductionOBDAdapter implements OBDAdapter {
     }
     final r = sum % 11;
     return vin[8] == (r == 10 ? 'X' : '$r');
+  }
+
+  // ── Single modules (UDS on 11-bit CAN) ───────────────────────────────────
+  //
+  // OBD-II requests go out on the functional ID 7DF and the ELM327 only
+  // listens to the emission ECUs (7E8–7EF). To talk to one other module:
+  // ATSH sets the ID to send to (also used for ISO-TP flow control) and
+  // ATCRA the one ID to listen to. Both are undone afterwards, or every
+  // later OBD request would go to that module.
+
+  // Whether the link is ISO 15765-4 CAN 11-bit / 500k (ELM protocol 6):
+  // true when protocol 6 was selected directly, null after an auto search
+  // until ATDPN is asked.
+  bool? _can11;
+
+  // A module session is running: live polls are skipped meanwhile.
+  bool _moduleSession = false;
+
+  @override
+  Future<List<ModuleScanResult>> scanModules(VehicleProfile profile) async {
+    final results = <ModuleScanResult>[];
+    await _withModules((request) async {
+      for (final e in profile.modules.entries) {
+        final payloads = await request(e.value, Uds.readDtcsRequest);
+        if (payloads == null) return; // adapter can't address modules
+        var result = _moduleDtcs(
+          e.key,
+          e.value,
+          payloads,
+          raw: profile.rawDtcs,
+        );
+
+        // A refusal means the address is right and the module is simply
+        // not willing to answer 0x19 yet — airbag and body modules
+        // typically want an extended session first, while ABS answers in
+        // the default one. Only retry a refusal: a module that said
+        // nothing at all is absent or on another address, and asking it
+        // twice just costs a second timeout on every scan.
+        if (result.status == ModuleScanStatus.refused) {
+          final opened = await request(e.value, Uds.extendedSessionRequest);
+          if (opened == null) return;
+          if (opened.any(Uds.openedExtendedSession)) {
+            final retry = await request(e.value, Uds.readDtcsRequest);
+            if (retry == null) return;
+            final second = _moduleDtcs(
+              e.key,
+              e.value,
+              retry,
+              raw: profile.rawDtcs,
+            );
+            // Keep the first result when the retry refused too, so the
+            // reported status stays 'refused' rather than flapping.
+            if (second.wasRead) result = second;
+            // The session also lapses on its own (no TesterPresent keeps
+            // it alive), but don't rely on the S3 timer; a failure here
+            // surfaces on the next module's request.
+            await request(e.value, Uds.defaultSessionRequest);
+          } else {
+            _log.event('${e.key.name}: extended session refused');
+          }
+        }
+        results.add(result);
+      }
+    });
+    return results;
+  }
+
+  @override
+  Future<List<int>?> readModuleData(ModuleAddress address, int did) async {
+    List<int>? data;
+    await _withModules((request) async {
+      final payloads = await request(address, Uds.readDidRequest(did));
+      for (final hex in payloads ?? const <String>[]) {
+        data ??= Uds.didData(hex, did);
+      }
+    });
+    return data;
+  }
+
+  /// Runs [body] as one uninterrupted block of the command queue, giving it
+  /// a `request(address, hex)` that returns the complete UDS payloads the
+  /// module answered with (none = no usable answer) — or null once the
+  /// adapter turned out unable to address modules (or the link dropped).
+  /// OBD addressing is restored when [body] ends.
+  Future<void> _withModules(
+    Future<void> Function(
+      Future<List<String>?> Function(ModuleAddress address, String hex) request,
+    )
+    body,
+  ) async {
+    if (!_connected) return;
+    _moduleSession = true;
+    try {
+      // The poll in flight sends its remaining PIDs one by one; they must
+      // not land in the middle of a module session.
+      while (_polling) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+      final session = _queue.then((_) async {
+        if (!_connected) return;
+        // Kept apart in the log: polling would push it out within a minute.
+        _log.startCapture();
+        try {
+          await _runModules(body);
+        } finally {
+          _log.pinCapture('Module session (raw)');
+        }
+      });
+      _queue = session.then((_) {}, onError: (_) {});
+      await session;
+    } finally {
+      _moduleSession = false;
+    }
+  }
+
+  Future<void> _runModules(
+    Future<void> Function(
+      Future<List<String>?> Function(ModuleAddress address, String hex) request,
+    )
+    body,
+  ) async {
+    {
+      {
+        if (!await _isCan11()) {
+          _log.event('Module session skipped: link is not CAN 11-bit / 500k');
+          return;
+        }
+
+        // The ELM's *own* receive timer, which our 4 s request timeout has
+        // no say over: with adaptive timing it gives up after ~200 ms and
+        // answers NO DATA. That is plenty for a module on the diagnostic
+        // bus (BMW's DSC answers at once) but not for one the central
+        // gateway has to route to — an airbag module is the usual
+        // casualty, and it looks exactly like a wrong address. Hold the
+        // timer wide open (ATAT0 + ATSTFF ≈ 1 s) for the session only, so
+        // live polling keeps its quick adaptive timing afterwards.
+        // ATAL lets messages longer than 7 data bytes through.
+        var timingHeld = false;
+        for (final cmd in const ['ATAL', 'ATAT0', 'ATSTFF']) {
+          if (_isOk(await _sendNow(cmd, 1500))) {
+            timingHeld = true;
+          } else {
+            _log.event('$cmd rejected; a slow module may read as no reply');
+          }
+        }
+
+        var redirected = false;
+        var extended = false; // the ELM is in extended addressing now
+        var extendedTried = false;
+        var usable = true;
+        Future<List<String>?> request(ModuleAddress a, String hex) async {
+          if (!usable || !_connected) return null;
+          final ext = a.extendedHex;
+          if (ext != null) extendedTried = true;
+          final setup = [
+            'ATSH${a.requestHex}',
+            'ATCRA${a.responseHex}',
+            // Extended addressing (BMW): the target address leads every
+            // frame, flow control included — the ELM327 has to be told the
+            // whole flow-control frame (address, 30 = continue, no limits).
+            // Headers on: the answer is then printed as raw CAN frames,
+            // which [_extendedPayloads] reassembles itself.
+            if (ext != null) ...[
+              'ATCEA$ext',
+              'ATFCSH${a.requestHex}',
+              'ATFCSD${ext}300000',
+              'ATFCSM1',
+              'ATH1',
+            ] else if (extended) ...[
+              'ATH0',
+              'ATCEA',
+              'ATFCSM0',
+            ],
+          ];
+          for (final cmd in setup) {
+            // Clones that lack a command answer "?": give up on modules.
+            final ok = _isOk(await _sendNow(cmd, 1500));
+            if (cmd.startsWith('ATSH') && ok) redirected = true;
+            if (!ok) {
+              _log.error('$cmd rejected: adapter cannot address modules');
+              usable = false;
+              return null;
+            }
+          }
+          extended = ext != null;
+          final reply = await _sendNow(hex, 4000);
+          return ext != null
+              ? _extendedPayloads(reply, a.responseHex)
+              : [for (final (m, _) in _messages(reply, completeOnly: true)) m];
+        }
+
+        try {
+          await body(request);
+        } finally {
+          if (redirected && _connected) {
+            // Sent whenever an extended-address module was tried, even if
+            // its setup stopped half-way.
+            if (extendedTried) {
+              await _sendNow('ATH0', 1500);
+              await _sendNow('ATFCSM0', 1500);
+              await _sendNow('ATCEA', 1500);
+            }
+            await _sendNow('ATAR', 1500);
+            final sh = await _sendNow('ATSH7DF', 1500);
+            if (!_isOk(sh)) _log.error('Could not restore the OBD header');
+          }
+          // Back to the quick adaptive timing live polling wants.
+          if (timingHeld && _connected) {
+            await _sendNow('ATAT1', 1500);
+            await _sendNow('ATST00', 1500);
+          }
+        }
+      }
+    }
+  }
+
+  Future<bool> _isCan11() async {
+    if (_can11 != null) return _can11!;
+    // "6", or "A6" when it was found by the auto search.
+    final r = _atReply('ATDPN', await _sendNow('ATDPN', 1500)) ?? '';
+    return _can11 = RegExp(r'^A?6$').hasMatch(r.toUpperCase());
+  }
+
+  static bool _isOk(String response) =>
+      _lines(response).isNotEmpty && _lines(response).last == 'OK';
+
+  /// Reassembles a headers-on, extended-addressing reply: every line is one
+  /// raw CAN frame "ID + tester address (F1) + ISO-TP PCI + data", e.g.
+  ///   629 F1 10 0B 59 02 FF 48 0A      first frame, 0x00B bytes in all
+  ///   629 F1 21 12 2F D3 5B FF 04      consecutive frame 1
+  ///   601 F1 03 59 02 FF               single frame, 3 bytes
+  /// Only frames from [responseId] count, and only messages whose declared
+  /// length was received in full are returned.
+  static List<String> _extendedPayloads(String reply, String responseId) {
+    final out = <String>[];
+    final head = '${responseId.toUpperCase()}F1';
+    StringBuffer? long;
+    var longLength = 0;
+    var next = 1;
+    for (final line in _lines(reply)) {
+      if (!line.startsWith(head)) continue;
+      final b = _hexBytes(line.substring(head.length));
+      if (b.isEmpty) continue;
+      String hex(Iterable<int> bytes) => [
+        for (final x in bytes)
+          x.toRadixString(16).toUpperCase().padLeft(2, '0'),
+      ].join();
+      switch (b[0] >> 4) {
+        case 0: // single frame
+          final n = b[0] & 0x0F;
+          if (n > 0 && b.length > n) out.add(hex(b.sublist(1, 1 + n)));
+        case 1: // first frame
+          if (b.length < 2) continue;
+          longLength = ((b[0] & 0x0F) << 8) | b[1];
+          long = StringBuffer(hex(b.skip(2)));
+          next = 1;
+        case 2: // consecutive frame
+          if (long == null || (b[0] & 0x0F) != next) {
+            long = null; // out of sequence: drop the message
+            continue;
+          }
+          long.write(hex(b.skip(1)));
+          next = (next + 1) & 0x0F;
+          if (long.length >= longLength * 2) {
+            out.add(long.toString().substring(0, longLength * 2));
+            long = null;
+          }
+      }
+    }
+    return out;
+  }
+
+  ModuleScanResult _moduleDtcs(
+    VehicleModule module,
+    ModuleAddress address,
+    List<String> messages, {
+    bool raw = false,
+  }) {
+    for (final hex in messages) {
+      final dtcs = Uds.parseDtcs(hex, raw: raw);
+      if (dtcs != null) {
+        return ModuleScanResult(module, ModuleScanStatus.read, dtcs);
+      }
+    }
+    final nrc = messages
+        .map((m) => Uds.negativeCode(m, 0x19))
+        .nonNulls
+        .firstOrNull;
+    return ModuleScanResult(
+      module,
+      nrc != null ? ModuleScanStatus.refused : ModuleScanStatus.noReply,
+      const [],
+      _moduleDetail(address, messages, nrc, 0x19),
+    );
+  }
+
+  /// The one line the dashboard shows when a module could not be read:
+  /// where we asked and what came back. Without it a failed module is just
+  /// "N/A" and nobody — user or developer — can tell a wrong address from
+  /// a module that is there and refusing.
+  static String _moduleDetail(
+    ModuleAddress address,
+    List<String> messages,
+    int? nrc,
+    int service,
+  ) {
+    final ext = address.extendedHex;
+    final where = ext == null
+        ? address.requestHex
+        : '${address.requestHex}/$ext';
+    if (nrc != null) {
+      String hex2(int b) =>
+          b.toRadixString(16).toUpperCase().padLeft(2, '0');
+      return '$where → 7F ${hex2(service)} ${hex2(nrc)} '
+          '${Uds.nrcName(nrc)}';
+    }
+    if (messages.isEmpty) return '$where → no reply';
+    // Answered with something we could not parse: show it verbatim.
+    return '$where → ${messages.first}';
+  }
+
+  // ── Central locking (manufacturer actuator command) ────────────────
+
+  @override
+  Future<CommandResult> setCentralLocking(
+    VehicleProfile profile, {
+    required bool lock,
+  }) async {
+    final cl = profile.centralLocking;
+    if (cl == null) {
+      return const CommandResult(CommandStatus.unsupported);
+    }
+    if (!_connected) {
+      return const CommandResult(CommandStatus.unreachable);
+    }
+
+    // Stays 'unreachable' unless the module actually answers something:
+    // never report a lock that was not confirmed.
+    var result = const CommandResult(CommandStatus.unreachable);
+    // The same path every other manufacturer command takes, so locking
+    // gets the wrong-length retry and the extended-session escalation
+    // too — a real car refused a one-byte action with 7F 2E 13 while
+    // this method had neither.
+    await _withModules((request) async {
+      final outcome = await _writeModule(request, cl.write(lock: lock));
+      if (outcome != null) result = outcome;
+    });
+    return result;
+  }
+
+  @override
+  Future<Map<CarLock, DoorLock>?> readLockStatus(VehicleProfile profile) async {
+    final status = profile.lockStatus;
+    if (status == null) return null;
+    return LockStatus.decode(await readModuleData(status.address, status.did));
+  }
+
+  @override
+  Future<Map<int, List<int>>> readServiceData(VehicleProfile profile) async {
+    final service = profile.serviceData;
+    if (service == null || !_connected) return const {};
+    final out = <int, List<int>>{};
+    await _withModules((request) async {
+      for (final did in service.dids) {
+        final payloads = await request(
+          service.address,
+          Uds.readDidRequest(did),
+        );
+        if (payloads == null) return; // adapter can't address modules
+        for (final hex in payloads) {
+          final data = Uds.didData(hex, did);
+          if (data != null && data.isNotEmpty) {
+            out[did] = data;
+            break;
+          }
+        }
+      }
+    });
+    return out;
+  }
+
+  @override
+  Future<CommandResult> runAction(
+    VehicleProfile profile,
+    CarAction action,
+  ) async {
+    final commands = profile.actions[action];
+    if (commands == null || commands.isEmpty) {
+      return const CommandResult(CommandStatus.unsupported);
+    }
+    if (!_connected) {
+      return const CommandResult(CommandStatus.unreachable);
+    }
+
+    var result = const CommandResult(CommandStatus.unreachable);
+    await _withModules((request) async {
+      for (final command in commands) {
+        final outcome = await _writeModule(request, command);
+        if (outcome == null) return; // adapter can't address modules
+        // Every command has to land: hazards without the horn is not what
+        // was asked for.
+        result = outcome;
+        if (!outcome.ok) return;
+      }
+    });
+    return result;
+  }
+
+  /// Sends one [ModuleCommand], retrying at the other field width when the
+  /// module says the length was wrong, and escalating to an extended
+  /// session when it refuses outright. Null once the adapter cannot
+  /// address modules.
+  Future<CommandResult?> _writeModule(
+    Future<List<String>?> Function(ModuleAddress address, String hex) request,
+    ModuleCommand write,
+  ) async {
+    Future<(List<String>, int?)?> send(List<int> data) async {
+      final payloads = await request(write.address, write.request(data));
+      if (payloads == null) return null;
+      if (payloads.any(write.accepted)) return (payloads, null);
+      return (
+        payloads,
+        payloads
+            .map((p) => Uds.negativeCode(p, write.service))
+            .nonNulls
+            .firstOrNull,
+      );
+    }
+
+    var sent = await send(write.data);
+    if (sent == null) return null;
+    var (payloads, nrc) = sent;
+
+    // The module counted different bytes than we sent: try the other width.
+    if (nrc == Uds.nrcWrongLength && write.alternate != null) {
+      _log.event(
+        'ID ${write.id.toRadixString(16)}: retrying the other width',
+      );
+      sent = await send(write.alternate!);
+      if (sent == null) return null;
+      (payloads, nrc) = sent;
+    }
+
+    // Refused for another reason: it may want an extended session.
+    if (nrc != null && nrc != Uds.nrcWrongLength) {
+      final opened = await request(
+        write.address,
+        Uds.extendedSessionRequest,
+      );
+      if (opened == null) return null;
+      if (opened.any(Uds.openedExtendedSession)) {
+        sent = await send(write.data);
+        if (sent == null) return null;
+        (payloads, nrc) = sent;
+        await request(write.address, Uds.defaultSessionRequest);
+      }
+    }
+
+    if (nrc == null && payloads.any(write.accepted)) {
+      return const CommandResult(CommandStatus.done);
+    }
+    return CommandResult(
+      nrc != null ? CommandStatus.refused : CommandStatus.noReply,
+      _moduleDetail(write.address, payloads, nrc, write.service),
+    );
   }
 
   // ── Freeze frame (mode 02) ────────────────────────────────────────────────
@@ -1324,6 +1975,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     _staleDone = null;
     _pidSupport = null;
     _pidTimeouts.clear();
+    _answeredPolls = 0;
     _lastData = const OBDLiveData();
     try {
       _pending?.completeError('Disconnected');
@@ -1411,7 +2063,13 @@ class ProductionOBDAdapter implements OBDAdapter {
   /// opens a new group, each "N:" frame joins the oldest open group whose
   /// next frame index is N (indices wrap after F), and every other hex line
   /// is a message of its own.
-  static List<(String, bool)> _messages(String response) {
+  ///
+  /// With [completeOnly], ISO-TP messages that did not arrive in full (or
+  /// whose length is unknown) are left out.
+  static List<(String, bool)> _messages(
+    String response, {
+    bool completeOnly = false,
+  }) {
     final entries = <Object>[]; // String (single line) or _IsoTpGroup
     final open = <_IsoTpGroup>[];
     final frameRe = RegExp(r'^([0-9A-F]):([0-9A-F]*)$');
@@ -1446,7 +2104,10 @@ class ProductionOBDAdapter implements OBDAdapter {
     }
     return [
       for (final e in entries)
-        if (e is _IsoTpGroup) (e.hex, true) else (e as String, false),
+        if (e is! _IsoTpGroup)
+          (e as String, false)
+        else if (!completeOnly || e.complete)
+          (e.hex, true),
     ];
   }
 

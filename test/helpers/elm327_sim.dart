@@ -37,7 +37,13 @@ class SimCar {
     this.silent = const {},
     this.hangsOnce = const {},
     this.adapterVoltage,
+    this.modules = const {},
   });
+
+  /// Modules outside standard OBD-II, by the CAN ID they are addressed on
+  /// (e.g. '7B0'). They only answer requests sent to that ID (ATSH) while
+  /// the adapter listens to their response ID (ATCRA).
+  final Map<String, SimModule> modules;
 
   /// ELM327 protocol number the ECU talks (e.g. '6' = ISO 15765-4 CAN
   /// 11-bit 500k, '3' = ISO 9141-2). null → ignition off / ECU silent.
@@ -75,6 +81,34 @@ class SimCar {
   Duration latency(String cmd) => latencyOverrides[cmd] ?? ecuLatency;
 }
 
+/// One control module on the diagnostic CAN (ABS, airbag…).
+class SimModule {
+  const SimModule(
+    this.responseId,
+    this.responses, {
+    this.inExtendedSession,
+    this.needsLongTimeout = false,
+  });
+
+  /// CAN ID its answers come from (e.g. '7B8').
+  final String responseId;
+
+  /// UDS request (e.g. '19020D') → reply. Missing → 'NO DATA'.
+  final Map<String, String> responses;
+
+  /// Answers nothing while the ELM's own receive timer is at its default:
+  /// a module the gateway has to route to, which only makes it back inside
+  /// the wider window ATAT0 + ATSTFF opens.
+  final bool needsLongTimeout;
+
+  /// Replies that take precedence over [responses] once this module has
+  /// accepted DiagnosticSessionControl '1003' (and until '1001'): airbag
+  /// and body modules commonly refuse ReadDTCInformation in the default
+  /// session. [responses] still has to answer '1003' for the session to
+  /// open at all.
+  final Map<String, String>? inExtendedSession;
+}
+
 // ── Simulated ELM327 firmware ─────────────────────────────────────────────────
 
 class FakeElm327 {
@@ -85,9 +119,50 @@ class FakeElm327 {
     this.honoursSpacesOff = true,
     this.forceLinefeeds = false,
     this.dropsInterruptChar = false,
+    this.supportsModuleAddressing = true,
   });
 
   final SimCar car;
+
+  /// Cheap clones answer '?' to ATSH / ATCRA / ATAR.
+  final bool supportsModuleAddressing;
+
+  /// Modules (keyed by header and extended address, e.g. `6F1/01`) that
+  /// accepted '1003' and have not been put back with '1001'.
+  final _openSessions = <String>{};
+
+  /// ELM adaptive timing (ATAT): on by default, as on a real adapter.
+  bool adaptiveTiming = true;
+
+  /// ATST setting in ELM units of 4 ms; 0x32 (200 ms) is the default.
+  int timeoutSetting = 0x32;
+
+  /// ATAL: messages longer than 7 data bytes allowed.
+  bool allowLong = false;
+
+  /// Whether the receive timer is open wide enough for a slow, gateway
+  /// routed module — adaptive timing off and a long ATST.
+  bool get timerHeldOpen => !adaptiveTiming && timeoutSetting >= 0xF0;
+
+  /// CAN ID requests are sent to (ATSH); 7DF = OBD-II functional.
+  String header = '7DF';
+
+  /// The one CAN ID listened to (ATCRA); null = automatic (7E8–7EF).
+  String? receiveFilter;
+
+  /// ISO-TP extended address put in front of every frame (ATCEA hh).
+  String? extendedAddress;
+
+  /// User-defined flow control (ATFCSH / ATFCSD / ATFCSM1).
+  String? fcHeader;
+  String? fcData;
+  bool fcUser = false;
+
+  /// ATH1: replies are printed as raw CAN frames (ID + all data bytes).
+  bool headers = false;
+
+  /// Test knob: the consecutive frames of long module answers get lost.
+  bool losesConsecutiveFrames = false;
 
   /// BLE notification payload size (20 = default ATT MTU of 23 - 3).
   final int packetSize;
@@ -179,11 +254,66 @@ class FakeElm327 {
         if (honoursSpacesOff) spaces = false;
         return 'OK';
       case 'ATH0':
+        headers = false;
+        return 'OK';
+      case 'ATH1':
+        headers = true;
         return 'OK';
       case 'ATDPN':
         return activeProtocol ?? 'A0';
+      case 'ATAL':
+        allowLong = true;
+        return 'OK';
+      case 'ATAT0':
+        adaptiveTiming = false;
+        return 'OK';
+      case 'ATAT1':
+        adaptiveTiming = true;
+        return 'OK';
       case 'ATRV':
         return car.adapterVoltage ?? '?';
+    }
+    if (supportsModuleAddressing) {
+      if (cmd.startsWith('ATSH') && cmd.length == 7) {
+        header = cmd.substring(4);
+        return 'OK';
+      }
+      if (cmd.startsWith('ATCRA') && cmd.length == 8) {
+        receiveFilter = cmd.substring(5);
+        return 'OK';
+      }
+      if (cmd == 'ATAR') {
+        receiveFilter = null;
+        return 'OK';
+      }
+      if (cmd == 'ATCEA' || (cmd.startsWith('ATCEA') && cmd.length == 7)) {
+        extendedAddress = cmd.length == 7 ? cmd.substring(5) : null;
+        return 'OK';
+      }
+      if (cmd.startsWith('ATFCSH') && cmd.length == 9) {
+        fcHeader = cmd.substring(6);
+        return 'OK';
+      }
+      if (cmd.startsWith('ATFCSD') && cmd.length > 6) {
+        fcData = cmd.substring(6);
+        return 'OK';
+      }
+      if (cmd == 'ATFCSM1') {
+        // Like the real chip: needs header and data first.
+        if (fcHeader == null || fcData == null) return '?';
+        fcUser = true;
+        return 'OK';
+      }
+      if (cmd == 'ATFCSM0') {
+        fcUser = false;
+        return 'OK';
+      }
+    }
+    if (cmd.startsWith('ATST') && cmd.length == 6) {
+      final v = int.tryParse(cmd.substring(4), radix: 16);
+      if (v == null) return '?';
+      timeoutSetting = v == 0 ? 0x32 : v; // ST 00 restores the default
+      return 'OK';
     }
     if (cmd.startsWith('ATSP') && cmd.length == 5) {
       selectedProtocol = cmd.substring(4);
@@ -201,7 +331,7 @@ class FakeElm327 {
     }
 
     if (activeProtocol != null) {
-      _reply(prefix, car.latency(cmd), car.answer(cmd));
+      _reply(prefix, car.latency(cmd), _busAnswer(cmd));
       return;
     }
 
@@ -229,6 +359,58 @@ class FakeElm327 {
     } else {
       _reply(prefix, car.wrongProtocolDelay, car.wrongProtocolReply);
     }
+  }
+
+  /// Who answers [cmd] depends on where it is sent and what is listened to.
+  String _busAnswer(String cmd) {
+    if (header == '7DF') {
+      return receiveFilter == null && extendedAddress == null
+          ? car.answer(cmd)
+          : 'NO DATA';
+    }
+    // Extended addressing: modules share one request ID and are told apart
+    // by the address byte ('6F1/29'); a multi-frame answer only completes
+    // when the flow-control frame carries that address too.
+    final ext = extendedAddress;
+    final key = ext == null ? header : '$header/$ext';
+    final module = car.modules[key];
+    if (module == null || receiveFilter != module.responseId) return 'NO DATA';
+    if (module.needsLongTimeout && !timerHeldOpen) return 'NO DATA';
+    final open = _openSessions.contains(key) ? module.inExtendedSession : null;
+    final answer = open?[cmd] ?? module.responses[cmd] ?? 'NO DATA';
+    if (answer != 'NO DATA') {
+      if (cmd == '1003') _openSessions.add(key);
+      if (cmd == '1001') _openSessions.remove(key);
+    }
+    if (ext == null) {
+      return losesConsecutiveFrames && answer.contains('0:')
+          ? answer.split('\n').take(2).join('\n')
+          : answer;
+    }
+    // Extended addressing is only modelled the way a real adapter was
+    // logged: headers on, raw frames "ID F1 PCI data". [answer] is the bare
+    // UDS payload here.
+    if (!headers || answer == 'NO DATA') return 'NO DATA';
+    final bytes = answer.split(' ');
+    if (bytes.length <= 6) {
+      return '${module.responseId} F1 0${bytes.length} ${bytes.join(' ')}';
+    }
+    final len = bytes.length.toRadixString(16).toUpperCase().padLeft(3, '0');
+    final frames = [
+      '${module.responseId} F1 1${len[0]} ${len.substring(1)} '
+          '${bytes.take(5).join(' ')}',
+    ];
+    // The rest only follows a flow-control frame that reaches the module.
+    final fcOk = fcUser && fcHeader == header && fcData == '${ext}300000';
+    if (fcOk && !losesConsecutiveFrames) {
+      for (var i = 5, n = 1; i < bytes.length; i += 6, n = (n + 1) & 0xF) {
+        frames.add(
+          '${module.responseId} F1 2${n.toRadixString(16).toUpperCase()} '
+          '${bytes.skip(i).take(6).join(' ')}',
+        );
+      }
+    }
+    return frames.join('\n');
   }
 
   void _reply(
@@ -489,6 +671,7 @@ void sim(
   bool honoursSpacesOff = true,
   bool forceLinefeeds = false,
   bool dropsInterruptChar = false,
+  bool supportsModuleAddressing = true,
   Duration writeAckDelay = Duration.zero,
   CharacteristicProperties writeProps = simWriteProps,
 }) {
@@ -500,6 +683,7 @@ void sim(
       honoursSpacesOff: honoursSpacesOff,
       forceLinefeeds: forceLinefeeds,
       dropsInterruptChar: dropsInterruptChar,
+      supportsModuleAddressing: supportsModuleAddressing,
     );
     final rig = Rig.fff0(
       async,
