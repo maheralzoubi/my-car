@@ -719,6 +719,40 @@ class VehicleProfile {
     },
   );
 
+  /// Mazda (Skyactiv, ~2012+): the same module addresses as Ford, every
+  /// answer on the request + 8, UDS throughout.
+  ///
+  /// ABS 0x760 and EPS 0x730 carry real firmware in openpilot's Mazda
+  /// fingerprints (CX-5 2017–25, CX-9 2016–23, Mazda 3 2017–18, Mazda 6
+  /// 2017–20) and answer wheel-speed and steering-torque reads in OBDb.
+  /// The rest are inferred from what OBDb reads there, not from a label:
+  /// body 0x726 (door, hood and trunk ajar, 12 V battery), cluster 0x720
+  /// (odometer), and — weakest — the airbag at 0x737, seen only answering
+  /// seat-belt buckle state on a Mazda 3. Not verified on a car.
+  ///
+  /// Scope, so it is not widened by accident: openpilot reads 0x760 and
+  /// 0x730 on the car's own bus behind the camera, not through the OBD
+  /// port. What shows they are reachable from the port is OBDb, which is
+  /// built from port scans — wheel speeds at 760 on a CX-5, steering
+  /// torque at 730 on a Mazda 3 — but each read is filtered to the model
+  /// years it was seen on. So a silent 760 or 730 on some other Mazda
+  /// may be a gateway, not a wrong address: it needs a port capture. The older Ford-platform Mazdas (Tribute,
+  /// CD3 Mazda6, C1 Mazda3) are a capture-confirmed match for 720, 737
+  /// and 760 — but their body module sits on MS-CAN and stays silent at
+  /// 726, as on Fords of that era. Some newer Mazda modules use 29-bit
+  /// IDs that nothing here covers. A silent module reads "no reply".
+  static const mazda = VehicleProfile(
+    id: 'mazda',
+    brands: ['mazda'],
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x760, 0x768),
+      VehicleModule.airbag: ModuleAddress(0x737, 0x73F),
+      VehicleModule.steering: ModuleAddress(0x730, 0x738),
+      VehicleModule.body: ModuleAddress(0x726, 0x72E),
+      VehicleModule.cluster: ModuleAddress(0x720, 0x728),
+    },
+  );
+
   /// Nissan / Infiniti. The response ID is the request + 0x20, which looks
   /// like a typo for the usual +8 but is Nissan's real convention — it is
   /// a named constant in openpilot and holds across the fleet. It is not
@@ -1019,6 +1053,7 @@ class VehicleProfile {
     vag,
     mitsubishi,
     honda,
+    mazda,
   ];
 
   /// The profile for the car with this [vin], or null when the maker is

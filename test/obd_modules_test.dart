@@ -870,6 +870,49 @@ void main() {
     });
   });
 
+  group('Mazda', () {
+    test('picked from the VIN, including the JM3 and Mexican-built ones', () {
+      for (final vin in [
+        'JM1BPACL0K1123456', // Mazda 3, Japan
+        'JM3KFBDM0J0123456', // CX-5
+        '3MZBPACL0KM123456', // Mazda 3, Mexico
+        '3MVDMBBL0LM123456', // CX-30, Mexico
+      ]) {
+        expect(VehicleProfile.forVin(vin), VehicleProfile.mazda, reason: vin);
+      }
+    });
+
+    test('scans on the standard pairing: UDS 19 02, no flow-control set-up',
+        () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          // DSC with two faults: a two-frame answer, carried by the ELM's
+          // own flow control because 768 is 760 + 8.
+          '760': SimModule('768', {
+            '19020D': '00B\n0: 59 02 FF 40 35 11\n1: 2F 52 01 00 04 00 00',
+          }),
+          '730': SimModule('738', {'19020D': '59 02 FF'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.mazda),
+        );
+        final by = {for (final r in results) r.module: r};
+        expect(by[VehicleModule.abs]!.dtcs, ['C0035', '~C1201']);
+        expect(by[VehicleModule.steering]!.status, ModuleScanStatus.read);
+        expect(by[VehicleModule.airbag]!.status, ModuleScanStatus.noReply);
+        expect(
+          rig.commandsAfter(skip).where((c) => c.startsWith('ATFCSH')),
+          isEmpty,
+        );
+      });
+    });
+  });
+
   group('Honda', () {
     test('the failure-type byte stays part of the code', () {
       expect(
