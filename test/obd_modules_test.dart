@@ -103,9 +103,14 @@ void main() {
 
     test('every address is an 11-bit CAN ID, none of them an OBD-II one', () {
       for (final p in VehicleProfile.all) {
-        for (final a in p.modules.values) {
+        for (final a in [
+          ...p.modules.values,
+          ...p.alternates.values.expand((l) => l),
+        ]) {
           for (final id in [a.request, a.response]) {
-            expect(id, inInclusiveRange(0x600, 0x7FF), reason: p.id);
+            // Most makers keep diagnostics in 0x600–0x7FF; Mitsubishi's
+            // newer modules answer as low as 0x484.
+            expect(id, inInclusiveRange(0x400, 0x7FF), reason: p.id);
             expect(id == 0x7DF || (id >= 0x7E0 && id <= 0x7EF), isFalse);
           }
           expect(a.requestHex, hasLength(3));
@@ -722,6 +727,136 @@ void main() {
         );
         expect(r.status, CommandStatus.unreachable);
         expect(r.ok, isFalse);
+      });
+    });
+  });
+
+  group('Mitsubishi', () {
+    test('58 <count> + 3-byte records; status bit 6 = present now', () {
+      expect(
+        Uds.parseKwpStatusDtcs('5802' '4241E0' '017120'),
+        ['C0241', '~P0171'],
+      );
+      expect(Uds.parseKwpStatusDtcs('5800'), isEmpty);
+      // Promised two records, carried one: cut off, not "one fault".
+      expect(Uds.parseKwpStatusDtcs('5802' '4241E0'), isNull);
+      expect(Uds.parseKwpStatusDtcs('5902FF'), isNull);
+    });
+
+    SimCar mitsu(Map<String, SimModule> modules) => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: modules,
+    );
+
+    const session = {'1092': '50 92'};
+
+    test('reads with 18 00 FF 00 inside 10 92, never 19, and a long answer '
+        'off the +8 pairing completes because flow control is aimed at it',
+        () {
+      final car = mitsu(const {
+        // ABS/ASC: two faults, a two-frame answer from 785.
+        '784': SimModule('785', {
+          ...session,
+          '1800FF00': '008\n0: 58 02 42 41 E0 01\n1: 71 20',
+        }),
+        // Pajero Sport KS airbag at 6E0/51C: clean.
+        '6E0': SimModule('51C', {...session, '1800FF00': '58 00'}),
+        // A KH: nothing at 620, its ETACS at the older 7A0/7A1.
+        '7A0': SimModule('7A1', {...session, '1800FF00': '58 00'}),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.mitsubishi),
+        );
+        final by = {for (final r in results) r.module: r};
+        expect(by[VehicleModule.abs]!.dtcs, ['C0241', '~P0171']);
+        expect(by[VehicleModule.airbag]!.status, ModuleScanStatus.read);
+        expect(by[VehicleModule.body]!.status, ModuleScanStatus.read);
+        expect(by[VehicleModule.cluster]!.status, ModuleScanStatus.noReply);
+        expect(results, hasLength(5));
+
+        final sent = rig.commandsAfter(skip);
+        expect(sent.where((c) => c.startsWith('19')), isEmpty);
+        expect(sent, containsAll(['ATFCSH784', 'ATFCSD300000', 'ATFCSM1']));
+        // The older body address is asked only after the newer one.
+        expect(sent.indexOf('ATSH7A0'), greaterThan(sent.indexOf('ATSH620')));
+        // The airbag answered at its first address: no second try.
+        expect(sent, isNot(contains('ATSH78C')));
+        // Flow control handed back for live polling.
+        expect(sent.last == 'ATFCSM0' || sent.contains('ATFCSM0'), isTrue);
+      });
+    });
+
+    test('a refusal to 18 is reported with its own service', () {
+      final car = mitsu(const {
+        '784': SimModule('785', {...session, '1800FF00': '7F 18 22'}),
+      });
+      sim(car, (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.mitsubishi),
+        );
+        final abs = results.firstWhere((r) => r.module == VehicleModule.abs);
+        expect(abs.status, ModuleScanStatus.refused);
+        expect(abs.detail, '784 → 7F 18 22 conditionsNotCorrect');
+      });
+    });
+
+    test('clears with 14 FF 00, at the address the module answers on', () {
+      final car = mitsu(const {
+        '7A0': SimModule('7A1', {...session, '14FF00': '54 FF 00'}),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.clearModuleDtcs(
+            VehicleProfile.mitsubishi,
+            VehicleModule.body,
+          ),
+        );
+        expect(r.status, CommandStatus.done);
+        final sent = rig.commandsAfter(skip);
+        expect(sent, isNot(contains('14FFFFFF')));
+        expect(sent.where((c) => c == '14FF00'), hasLength(2)); // 620, 7A0
+      });
+    });
+  });
+
+  group('flow control off the +8 pairing', () {
+    test('a module on the standard pairing is left to the ELM', () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        rig.drive(rig.adapter.scanModules(VehicleProfile.toyota));
+        final sent = rig.commandsAfter(skip);
+        // 7B0/7B8 and 780/788: the ELM's own flow control already fits.
+        expect(sent, isNot(contains('ATFCSH7B0')));
+        expect(sent, isNot(contains('ATFCSH780')));
+      });
+    });
+
+    test('Nissan\'s +0x20 pairing gets it too, so a long fault list from '
+        'its body computer is not cut to one frame', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '745': SimModule('765', {
+            '10C0': '50 C0',
+            '19020D': '00B\n0: 59 02 FF 90 01 00\n1: 2F 91 02 00 2F 00 00',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.nissan),
+        );
+        final body = results.firstWhere(
+          (r) => r.module == VehicleModule.body,
+        );
+        expect(body.dtcs, ['B1001', 'B1102']);
+        expect(rig.commandsAfter(skip), contains('ATFCSH745'));
       });
     });
   });
