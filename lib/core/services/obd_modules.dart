@@ -170,6 +170,34 @@ class CentralLocking {
       [0x00, 0x40, 0x00],
     ),
   );
+
+  /// Hyundai / Kia / Genesis: the IGMP (integrated gateway and power
+  /// control module) at 0x770, answering on 0x778 — not the BCM at 0x7A0.
+  /// UDS InputOutputControlByIdentifier (0x2F), identifier 0xBC10 lock /
+  /// 0xBC11 unlock, control parameter 0x03 (short-term adjustment), in the
+  /// extended session (which [ModuleCommand] escalates to on a refusal).
+  /// No SecurityAccess.
+  ///
+  /// From OVMS (MIT), vehicle_kianiroev: lock/unlock is listed as working
+  /// on the Kia e-Niro, Hyundai Kona EV and Ioniq FL, and an Ioniq owner
+  /// confirmed it on the forum. OVMS only sends it in Park. The 2015–19
+  /// Soul EV takes the same bytes on its smart junction box at 0x771
+  /// instead, so it will not answer here. For combustion cars the only
+  /// evidence is that the IGMP at 0x770 answers door-status reads
+  /// (22 BC03) on most current models — the command itself is untested
+  /// there. A 2020+ car with a security gateway may refuse it outright.
+  static const hyundaiIgmp = CentralLocking(
+    lockCommand: ModuleCommand.ioControl(
+      ModuleAddress(0x770, 0x778),
+      0xBC10,
+      [0x03],
+    ),
+    unlockCommand: ModuleCommand.ioControl(
+      ModuleAddress(0x770, 0x778),
+      0xBC11,
+      [0x03],
+    ),
+  );
 }
 
 /// One manufacturer command: bytes written to [did] on [address] with UDS
@@ -197,14 +225,21 @@ class ModuleCommand {
       : service = 0x30,
         alternate = null;
 
+  /// UDS InputOutputControlByIdentifier: `2F` + identifier + [data] (the
+  /// control parameter and any control state).
+  const ModuleCommand.ioControl(this.address, this.id, this.data)
+      : service = 0x2F,
+        alternate = null;
+
   final ModuleAddress address;
 
-  /// 0x2E (WriteDataByIdentifier), 0x31 (RoutineControl) or 0x30 (KWP
+  /// 0x2E (WriteDataByIdentifier), 0x31 (RoutineControl), 0x2F
+  /// (InputOutputControlByIdentifier) or 0x30 (KWP
   /// InputOutputControlByLocalIdentifier).
   final int service;
 
-  /// Data identifier (0x2E), routine identifier (0x31) or one-byte local
-  /// identifier (0x30).
+  /// Data identifier (0x2E, 0x2F), routine identifier (0x31) or one-byte
+  /// local identifier (0x30).
   final int id;
 
   /// Bytes that follow the identifier.
@@ -228,13 +263,14 @@ class ModuleCommand {
     return switch (service) {
       0x31 => '3101${Uds._hex4(id)}$tail',
       0x30 => '30${Uds._hex2(id)}$tail',
+      0x2F => '2F${Uds._hex4(id)}$tail',
       _ => '2E${Uds._hex4(id)}$tail',
     };
   }
 
   /// Whether [payload] is this command's positive response: `6E` + the
   /// identifier for a write, `71 01` + the routine identifier for a
-  /// routine, `70` for a KWP actuator control.
+  /// routine, `6F` for an I/O control, `70` for a KWP actuator control.
   bool accepted(String payload) {
     final hex = payload.toUpperCase();
     return switch (service) {
@@ -245,6 +281,10 @@ class ModuleCommand {
       // the service byte alone is the safe read: a lock that happened
       // must not be reported as refused, or the driver retries.
       0x30 => hex.startsWith('70'),
+      // UDS echoes the identifier after 0x6F, but the only source for the
+      // Hyundai command checks the service byte alone — so do the same,
+      // for the reason above.
+      0x2F => hex.startsWith('6F'),
       _ => hex.startsWith('6E${Uds._hex4(id)}'),
     };
   }
@@ -563,9 +603,17 @@ class VehicleProfile {
     },
   );
 
+  /// Addresses checked against public sources (2026-12): ABS 0x7D1 and
+  /// MDPS 0x7D4 carry real firmware in openpilot's fingerprints on EV and
+  /// combustion models alike; BCM 0x7A0 and cluster 0x7C6 are polled by
+  /// OVMS (EV) and listed in OBDb for combustion models. The airbag at
+  /// 0x7D2 is the weakest: one open-source tool read SRS faults there on a
+  /// 2012 Kia Rio, and no EV source uses it. Door locking is on the IGMP
+  /// at 0x770, a different module from the body entry here.
   static const hyundaiKia = VehicleProfile(
     id: 'hyundai_kia',
     brands: ['hyundai', 'kia', 'genesis'],
+    centralLocking: CentralLocking.hyundaiIgmp,
     modules: {
       VehicleModule.abs: ModuleAddress(0x7D1, 0x7D9),
       VehicleModule.airbag: ModuleAddress(0x7D2, 0x7DA),

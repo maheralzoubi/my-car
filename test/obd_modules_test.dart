@@ -645,10 +645,72 @@ void main() {
       });
     });
 
+    group('Hyundai / Kia IGMP', () {
+      SimCar igmp(Map<String, String> responses, {Map<String, String>? open}) =>
+          SimCar(
+            protocol: '6',
+            responses: const {'0100': '41 00 08 18 00 00'},
+            modules: {
+              '770': SimModule('778', responses, inExtendedSession: open),
+            },
+          );
+
+      test('lock is 2F BC10 03 on 0x770, sent again inside 10 03 after a '
+          'default-session refusal', () {
+        final car = igmp(
+          {
+            '2FBC1003': '7F 2F 7F', // not in this session
+            '1003': '50 03 00 32 01 F4',
+            '1001': '50 01',
+          },
+          open: {'2FBC1003': '6F BC 10 03'},
+        );
+        sim(car, (rig) {
+          final skip = rig.elm.commands.length;
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(VehicleProfile.hyundaiKia, lock: true),
+          );
+          expect(r.status, CommandStatus.done);
+          expect(rig.commandsAfter(skip).where((c) => !c.startsWith('AT')), [
+            '2FBC1003', '1003', '2FBC1003', '1001',
+          ]);
+          expect(rig.commandsAfter(skip), contains('ATSH770'));
+        });
+      });
+
+      test('unlock is 2F BC11 03; a bare 6F counts as done', () {
+        sim(igmp({'2FBC1103': '6F'}), (rig) {
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(
+              VehicleProfile.hyundaiKia,
+              lock: false,
+            ),
+          );
+          expect(r.status, CommandStatus.done);
+        });
+      });
+
+      test('a refusal in both sessions is reported, never as a lock', () {
+        final car = igmp({
+          '2FBC1003': '7F 2F 22', // conditionsNotCorrect, e.g. not in Park
+          '1003': '50 03 00 32 01 F4',
+          '1001': '50 01',
+        }, open: {'2FBC1003': '7F 2F 22'});
+        sim(car, (rig) {
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(VehicleProfile.hyundaiKia, lock: true),
+          );
+          expect(r.status, CommandStatus.refused);
+          expect(r.detail, '770 → 7F 2F 22 conditionsNotCorrect');
+        });
+      });
+    });
+
     test('only the BMW command is marked as verified on a real car', () {
       expect(VehicleProfile.bmw.centralLocking!.verified, isTrue);
       expect(VehicleProfile.toyota.centralLocking!.verified, isFalse);
-      expect(VehicleProfile.hyundaiKia.centralLocking, isNull);
+      expect(VehicleProfile.hyundaiKia.centralLocking!.verified, isFalse);
+      expect(VehicleProfile.ford.centralLocking, isNull);
     });
 
     test('a clone that cannot address modules is "unreachable"', () {

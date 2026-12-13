@@ -250,7 +250,7 @@ void main() {
 
     testWidgets('a maker with no locking command stays a demo and sends '
         'nothing', (tester) async {
-      await connect(vin: 'KMHDH4AE5DU123456'); // Hyundai
+      await connect(vin: '1FADP3F20EL123456'); // Ford
       await _pump(tester);
       await tester.pump(const Duration(seconds: 1));
 
