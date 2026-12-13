@@ -870,6 +870,47 @@ void main() {
     });
   });
 
+  group('MG, BYD, Haval', () {
+    test('picked from the VIN', () {
+      expect(VehicleProfile.forVin('LSJA24U60MS123456'), VehicleProfile.mg);
+      expect(VehicleProfile.forVin('LGXCE4CB0N0123456'), VehicleProfile.byd);
+      expect(VehicleProfile.forVin('LC0CE4CB0N0123456'), VehicleProfile.byd);
+      expect(VehicleProfile.forVin('LGWEF5A50PH123456'), VehicleProfile.haval);
+    });
+
+    test('MG never polls the BCM, which can set off a locked car\'s alarm',
+        () {
+      expect(VehicleProfile.mg.modules.containsKey(VehicleModule.body),
+          isFalse);
+      expect(
+        VehicleProfile.mg.modules.values.map((a) => a.request),
+        isNot(contains(0x740)),
+      );
+    });
+
+    test('Haval\'s +0x40 ABS gets flow control aimed at it, so a long '
+        'fault list completes', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '782': SimModule('7C2', {
+            '19020D': '00B\n0: 59 02 FF 40 35 11\n1: 2F 52 01 00 04 00 00',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.haval),
+        );
+        expect(results.single.module, VehicleModule.abs);
+        expect(results.single.dtcs, ['C0035', '~C1201']);
+        expect(rig.commandsAfter(skip), contains('ATFCSH782'));
+      });
+    });
+  });
+
   group('Mazda', () {
     test('picked from the VIN, including the JM3 and Mexican-built ones', () {
       for (final vin in [

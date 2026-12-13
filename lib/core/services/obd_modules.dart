@@ -1044,6 +1044,64 @@ class VehicleProfile {
     },
   );
 
+  /// MG / SAIC: 11-bit, every answer on the request + 8, reached through
+  /// the gateway (0x710) from the OBD port. From OVMS's MG module and the
+  /// module table decompiled from MG's own Thai app (mgevs.com), which
+  /// agree: ABS 0x720, SRS 0x730, EPS 0x721 (also answering in openpilot
+  /// on an MG 5 EV), instrument cluster 0x760 (also in OBDb on a petrol
+  /// MG HS 2021). Almost all of it is from the ZS EV and MG 5 EV.
+  ///
+  /// The BCM (0x740) is left out on purpose: OVMS warns that polling it
+  /// can set off the alarm on a locked UK/EU car — and this scan runs by
+  /// itself once the VIN is read, so a module with a side effect cannot
+  /// be guarded by a warning; it stays out. No source reports a side
+  /// effect from reading the four modules here. Two related cautions from
+  /// OVMS: an MG4 or MG5 that is locked and charging may sound its alarm
+  /// when polled at all (live data included), and the cluster resets its
+  /// trip on a 10 02 session — which nothing here ever sends. Thai-built cars lock
+  /// their gateway behind SecurityAccess, so nothing answers there. No
+  /// source shows how these modules report faults; 19 02 is assumed, and
+  /// a refusal is shown as one. Not verified on a car.
+  static const mg = VehicleProfile(
+    id: 'mg',
+    brands: ['saic mg', 'mg'],
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x720, 0x728),
+      VehicleModule.airbag: ModuleAddress(0x730, 0x738),
+      VehicleModule.steering: ModuleAddress(0x721, 0x729),
+      VehicleModule.cluster: ModuleAddress(0x760, 0x768),
+    },
+  );
+
+  /// BYD: 11-bit, answers on the request + 8, reachable from the OBD port
+  /// on its EVs. From OBDb's captures of an Atto 3 (2022 and 2025): wheel
+  /// speeds at 0x782 (so the ABS/ESP, inferred) and the steering angle at
+  /// 0x783 — which may be the EPS or a separate angle sensor; no source
+  /// says. No airbag, body or cluster address is published. One
+  /// unverified claim says EU firmware 2.x locks the port. 19 02 assumed.
+  /// Not verified on a car.
+  static const byd = VehicleProfile(
+    id: 'byd',
+    brands: ['byd'],
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x782, 0x78A),
+      VehicleModule.steering: ModuleAddress(0x783, 0x78B),
+    },
+  );
+
+  /// Great Wall / Haval: answers on the request + 0x40, so the adapter
+  /// aims flow control at the module itself (OBDb marks these reads
+  /// "fcm1"; WiCAN's GWM profile does the same). Only the ABS/ESP is
+  /// published — 0x782 → 0x7C2, inferred from the wheel speeds OBDb reads
+  /// there on a Jolion 2024 and an H6 HEV 2025. Nothing for the airbag,
+  /// steering, body or cluster; nothing at all for the H9, Poer/Cannon or
+  /// Tank. 19 02 assumed. Not verified on a car.
+  static const haval = VehicleProfile(
+    id: 'haval',
+    brands: ['great wall', 'haval', 'gwm'],
+    modules: {VehicleModule.abs: ModuleAddress(0x782, 0x7C2)},
+  );
+
   static const all = [
     toyota,
     hyundaiKia,
@@ -1054,6 +1112,9 @@ class VehicleProfile {
     mitsubishi,
     honda,
     mazda,
+    mg,
+    byd,
+    haval,
   ];
 
   /// The profile for the car with this [vin], or null when the maker is
