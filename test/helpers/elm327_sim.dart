@@ -152,6 +152,15 @@ class FakeElm327 {
   /// CAN ID requests are sent to (ATSH); 7DF = OBD-II functional.
   String header = '7DF';
 
+  /// 29-bit framing (protocol 7): the priority byte (ATCP) and the other
+  /// three bytes (a three-byte ATSH). Defaults are the ELM's: 18 DB 33 F1,
+  /// OBD-II functional.
+  String priority = '18';
+  String header29 = 'DB33F1';
+
+  /// The header requests actually go out with on the active protocol.
+  String get _header => activeProtocol == '7' ? '$priority$header29' : header;
+
   /// The one CAN ID listened to (ATCRA); null = automatic (7E8–7EF).
   String? receiveFilter;
 
@@ -283,7 +292,15 @@ class FakeElm327 {
         header = cmd.substring(4);
         return 'OK';
       }
-      if (cmd.startsWith('ATCRA') && cmd.length == 8) {
+      if (cmd.startsWith('ATSH') && cmd.length == 10) {
+        header29 = cmd.substring(4);
+        return 'OK';
+      }
+      if (cmd.startsWith('ATCP') && cmd.length == 6) {
+        priority = cmd.substring(4);
+        return 'OK';
+      }
+      if (cmd.startsWith('ATCRA') && (cmd.length == 8 || cmd.length == 13)) {
         receiveFilter = cmd.substring(5);
         return 'OK';
       }
@@ -295,7 +312,7 @@ class FakeElm327 {
         extendedAddress = cmd.length == 7 ? cmd.substring(5) : null;
         return 'OK';
       }
-      if (cmd.startsWith('ATFCSH') && cmd.length == 9) {
+      if (cmd.startsWith('ATFCSH') && (cmd.length == 9 || cmd.length == 14)) {
         fcHeader = cmd.substring(6);
         return 'OK';
       }
@@ -354,6 +371,17 @@ class FakeElm327 {
       return;
     }
 
+    // 11-bit and 29-bit CAN at 500k share the wire: a module on either
+    // can be reached whichever of the two the car's OBD-II uses.
+    const can500 = {'6', '7'};
+    if (selectedProtocol != car.protocol &&
+        can500.contains(selectedProtocol) &&
+        can500.contains(car.protocol)) {
+      activeProtocol = selectedProtocol;
+      _reply(prefix, car.latency(cmd), _busAnswer(cmd));
+      return;
+    }
+
     if (selectedProtocol == car.protocol) {
       _reply(
         prefix,
@@ -368,8 +396,11 @@ class FakeElm327 {
 
   /// Who answers [cmd] depends on where it is sent and what is listened to.
   String _busAnswer(String cmd) {
-    if (header == '7DF') {
-      return receiveFilter == null && extendedAddress == null
+    final header = _header;
+    if (header == '7DF' || header == '18DB33F1') {
+      return receiveFilter == null &&
+              extendedAddress == null &&
+              activeProtocol == car.protocol
           ? car.answer(cmd)
           : 'NO DATA';
     }

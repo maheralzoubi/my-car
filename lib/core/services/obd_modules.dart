@@ -35,8 +35,20 @@ class ModuleAddress {
         extendedAddress = ecu,
         _replyAddress = 0xF1;
 
+  /// Honda / Acura: 29-bit normal fixed addressing (ISO 15765-4), the
+  /// tester always F1 — requests on `18DA<target>F1`, answers on
+  /// `18DAF1<target>`. Nothing on these cars answers 11-bit diagnostics.
+  const ModuleAddress.honda(int target)
+      : request = 0x18DA00F1 | (target << 8),
+        response = 0x18DAF100 | target,
+        extendedAddress = null,
+        _replyAddress = null;
+
   final int request;
   final int response;
+
+  /// A 29-bit CAN ID pair rather than an 11-bit one.
+  bool get is29Bit => request > 0x7FF;
 
   /// Target address carried as the first data byte, when the maker uses
   /// ISO-TP extended addressing; null for normal addressing.
@@ -57,11 +69,14 @@ class ModuleAddress {
   String? get replyHex =>
       replyAddress?.toRadixString(16).toUpperCase().padLeft(2, '0');
 
-  String get requestHex => _hex3(request);
-  String get responseHex => _hex3(response);
+  /// Three hex digits for an 11-bit ID, eight for a 29-bit one.
+  String get requestHex => _hex(request);
+  String get responseHex => _hex(response);
 
-  static String _hex3(int id) =>
-      id.toRadixString(16).toUpperCase().padLeft(3, '0');
+  static String _hex(int id) => id
+      .toRadixString(16)
+      .toUpperCase()
+      .padLeft(id > 0x7FF ? 8 : 3, '0');
 }
 
 /// A maker's diagnostic central-locking command: what to send to the module
@@ -587,6 +602,7 @@ class VehicleProfile {
     required this.brands,
     required this.modules,
     this.rawDtcs = false,
+    this.failureTypeDtcs = false,
     this.centralLocking,
     this.lockStatus,
     this.serviceData,
@@ -636,6 +652,10 @@ class VehicleProfile {
   /// The maker numbers faults in its own scheme (BMW: "480A12"), not as
   /// SAE P/C/B/U codes: report the 3 DTC bytes as 6 hex digits.
   final bool rawDtcs;
+
+  /// The maker's faults carry a failure-type byte that is part of the
+  /// code (Honda: "B1183-11"): keep it as a suffix rather than drop it.
+  final bool failureTypeDtcs;
 
   /// Lower-case brand names, matched against the start of the VIN's
   /// manufacturer as decoded by [VinDecoder].
@@ -966,7 +986,40 @@ class VehicleProfile {
     },
   );
 
-  static const all = [toyota, hyundaiKia, ford, nissan, bmw, vag, mitsubishi];
+  /// Honda / Acura (CAN, ~2008+): every module answers on 29-bit IDs
+  /// only ([ModuleAddress.honda]) — often the OBD-II link itself is 29-bit
+  /// too — and reads with UDS 19 02. Fault codes keep their failure-type
+  /// byte ([failureTypeDtcs]).
+  ///
+  /// Targets from openpilot's Honda fingerprints, the same on Nidec and
+  /// Bosch cars and read through the OBD port: VSA (ABS) 0x28, EPS 0x30,
+  /// SRS 0x53; the meter 0x60 from its extra-ECU list. No body module:
+  /// none is published, and the MICU likely keeps the body bus behind it.
+  /// Not verified on a car through this app — and on one 2015 Accord the
+  /// ABS and steering did not answer from the port at all
+  /// (HondaDiagnosticSuite), so a silent module there is not a fault.
+  static const honda = VehicleProfile(
+    id: 'honda',
+    brands: ['honda', 'acura'],
+    failureTypeDtcs: true,
+    modules: {
+      VehicleModule.abs: ModuleAddress.honda(0x28),
+      VehicleModule.airbag: ModuleAddress.honda(0x53),
+      VehicleModule.steering: ModuleAddress.honda(0x30),
+      VehicleModule.cluster: ModuleAddress.honda(0x60),
+    },
+  );
+
+  static const all = [
+    toyota,
+    hyundaiKia,
+    ford,
+    nissan,
+    bmw,
+    vag,
+    mitsubishi,
+    honda,
+  ];
 
   /// The profile for the car with this [vin], or null when the maker is
   /// unknown or has no profile yet.
@@ -1125,8 +1178,15 @@ abstract final class Uds {
   /// type the 5-character code doesn't carry, so records differing only in
   /// it collapse into one code (confirmed wins). Null when [payload] is not
   /// that response. With [raw] the 3 DTC bytes are kept as 6 hex digits
-  /// (maker-specific numbering) and nothing is collapsed.
-  static List<String>? parseDtcs(String payload, {bool raw = false}) {
+  /// (maker-specific numbering) and nothing is collapsed. With
+  /// [failureType] the third byte is kept as a suffix ("B1183-11"), the
+  /// way Honda numbers its faults: two records that differ only in it are
+  /// two different faults there.
+  static List<String>? parseDtcs(
+    String payload, {
+    bool raw = false,
+    bool failureType = false,
+  }) {
     final hex = payload.toUpperCase();
     if (!hex.startsWith('5902') || hex.length < 6) return null;
     // Whole 4-byte records only: a cut-off answer (e.g. just the first
@@ -1139,11 +1199,15 @@ abstract final class Uds {
       final rest = hex.substring(i + 2, i + 4);
       final status = int.parse(hex.substring(i + 6, i + 8), radix: 16);
       if (hex.substring(i, i + 6) == '000000') continue; // padding
+      final sae =
+          '${'PCBU'[(b1 >> 6) & 3]}'
+          '${(b1 & 0x3F).toRadixString(16).toUpperCase().padLeft(2, '0')}'
+          '$rest';
       final code = raw
           ? hex.substring(i, i + 6)
-          : '${'PCBU'[(b1 >> 6) & 3]}'
-              '${(b1 & 0x3F).toRadixString(16).toUpperCase().padLeft(2, '0')}'
-              '$rest';
+          : failureType
+          ? '$sae-${hex.substring(i + 4, i + 6)}'
+          : sae;
       if (!order.contains(code)) order.add(code);
       if (status & _confirmed != 0) confirmed.add(code);
     }

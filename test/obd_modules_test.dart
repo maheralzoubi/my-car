@@ -107,6 +107,15 @@ void main() {
           ...p.modules.values,
           ...p.alternates.values.expand((l) => l),
         ]) {
+          if (a.is29Bit) {
+            // Honda: ISO 15765-4 normal fixed addressing, tester F1, never
+            // the functional 18DB33F1 or the engine's own target.
+            expect(a.request & 0xFFFF00FF, 0x18DA00F1, reason: p.id);
+            expect(a.response & 0xFFFFFF00, 0x18DAF100, reason: p.id);
+            expect(a.request >> 8 & 0xFF, a.response & 0xFF);
+            expect(a.requestHex, hasLength(8));
+            continue;
+          }
           for (final id in [a.request, a.response]) {
             // Most makers keep diagnostics in 0x600–0x7FF; Mitsubishi's
             // newer modules answer as low as 0x484.
@@ -857,6 +866,77 @@ void main() {
         );
         expect(body.dtcs, ['B1001', 'B1102']);
         expect(rig.commandsAfter(skip), contains('ATFCSH745'));
+      });
+    });
+  });
+
+  group('Honda', () {
+    test('the failure-type byte stays part of the code', () {
+      expect(
+        Uds.parseDtcs('5902FF' '9183112F' '91831304', failureType: true),
+        ['B1183-11', '~B1183-13'],
+      );
+    });
+
+    // VSA with two faults (a two-frame answer), a clean SRS and meter, no
+    // EPS — on a car whose OBD-II answers on [protocol].
+    SimCar honda(String protocol) => SimCar(
+      protocol: protocol,
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: const {
+        '18DA28F1': SimModule('18DAF128', {
+          '19020D': '00B\n0: 59 02 FF 91 83 11\n1: 2F 50 12 34 04 00 00',
+        }),
+        '18DA53F1': SimModule('18DAF153', {'19020D': '59 02 FF'}),
+        '18DA60F1': SimModule('18DAF160', {'19020D': '59 02 FF'}),
+      },
+    );
+
+    void expectScan(List<ModuleScanResult> results) {
+      final by = {for (final r in results) r.module: r};
+      expect(by[VehicleModule.abs]!.dtcs, ['B1183-11', '~C1012-34']);
+      expect(by[VehicleModule.airbag]!.status, ModuleScanStatus.read);
+      expect(by[VehicleModule.cluster]!.status, ModuleScanStatus.read);
+      expect(by[VehicleModule.steering]!.status, ModuleScanStatus.noReply);
+      expect(by[VehicleModule.steering]!.detail, '18DA30F1 → no reply');
+      expect(by.containsKey(VehicleModule.body), isFalse);
+    }
+
+    test('on a 29-bit link: priority and header apart, flow control aimed '
+        'at the module, and the OBD-II header put back in 29-bit', () {
+      sim(honda('7'), (rig) {
+        final skip = rig.elm.commands.length;
+        expectScan(rig.drive(rig.adapter.scanModules(VehicleProfile.honda)));
+        final sent = rig.commandsAfter(skip);
+        expect(
+          sent,
+          containsAll([
+            'ATCP18',
+            'ATSHDA28F1',
+            'ATCRA18DAF128',
+            'ATFCSH18DA28F1',
+          ]),
+        );
+        expect(sent.where((c) => c.startsWith('ATSP')), isEmpty);
+        expect(sent, isNot(contains('ATSH7DF')));
+        expect(sent.sublist(sent.length - 4), containsAll(['ATSHDB33F1']));
+        // Live data still answers afterwards.
+        expect(rig.elm.selectedProtocol, isNot('6'));
+      });
+    });
+
+    test('on an 11-bit link: switched to 29-bit for the modules only, and '
+        'back to protocol 6 and 7DF afterwards', () {
+      sim(honda('6'), (rig) {
+        final skip = rig.elm.commands.length;
+        expectScan(rig.drive(rig.adapter.scanModules(VehicleProfile.honda)));
+        final sent = rig.commandsAfter(skip);
+        expect(sent.where((c) => c == 'ATSP7'), hasLength(1));
+        expect(sent.indexOf('ATSP6'), greaterThan(sent.indexOf('ATSP7')));
+        expect(sent.last, 'ATST00');
+        expect(sent, contains('ATSH7DF'));
+        expect(rig.elm.selectedProtocol, '6');
+        expect(rig.elm.header, '7DF');
       });
     });
   });

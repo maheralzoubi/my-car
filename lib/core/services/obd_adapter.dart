@@ -552,6 +552,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     //   then fall back to a full auto search with a long timeout.
     final can = await _tryProtocol('6', timeout: 5000);
     _can11 = can.ok ? true : null;
+    _canLinkProtocol = null;
     if (!can.ok) {
       final auto = await _tryProtocol('0', timeout: 20000);
       if (!auto.ok) await _throwEcuSilent(can.reply, auto.reply);
@@ -1365,6 +1366,10 @@ class ProductionOBDAdapter implements OBDAdapter {
   // until ATDPN is asked.
   bool? _can11;
 
+  // After an auto search: the CAN protocol ATDPN reported ('6' or '7'), ''
+  // for any other, null until asked.
+  String? _canLinkProtocol;
+
   // A module session is running: live polls are skipped meanwhile.
   bool _moduleSession = false;
 
@@ -1427,6 +1432,7 @@ class ProductionOBDAdapter implements OBDAdapter {
           address,
           payloads,
           raw: profile.rawDtcs,
+          failureType: profile.failureTypeDtcs,
         );
 
         // A refusal means the address is right and the module is simply
@@ -1463,6 +1469,7 @@ class ProductionOBDAdapter implements OBDAdapter {
               address,
               retry,
               raw: profile.rawDtcs,
+              failureType: profile.failureTypeDtcs,
             );
             // Keep the first result when the retry refused too, so the
             // reported status stays 'refused' rather than flapping.
@@ -1553,10 +1560,21 @@ class ProductionOBDAdapter implements OBDAdapter {
   ) async {
     {
       {
-        if (!await _isCan11()) {
-          _log.event('Module session skipped: link is not CAN 11-bit / 500k');
+        // Modules are reached on the same 500k CAN bus as OBD-II, with
+        // 11-bit IDs (ELM protocol 6) or 29-bit ones (7). Many Hondas
+        // negotiate OBD-II itself on 29-bit; skipping them would leave
+        // every lamp at N/A with no hint why.
+        final link = await _canLink();
+        if (link == null) {
+          _log.event(
+            'Module session skipped: link is not ISO 15765-4 CAN 500k '
+            '(protocol 6 or 7)',
+          );
           return;
         }
+        // The protocol the ELM is on now; switched only for a module whose
+        // IDs are the other width, and put back afterwards.
+        var on = link;
 
         // The ELM's *own* receive timer, which our 4 s request timeout has
         // no say over: with adaptive timing it gives up after ~200 ms and
@@ -1586,8 +1604,26 @@ class ProductionOBDAdapter implements OBDAdapter {
           if (!usable || !_connected) return null;
           final ext = a.extendedHex;
           if (ext != null) extendedTried = true;
+          // A 29-bit module on an 11-bit link (or the reverse): the bus is
+          // the same, only the ELM's framing changes. ATSP with a fixed
+          // protocol starts no search.
+          final want = a.is29Bit ? '7' : '6';
+          if (want != on) {
+            if (!_isOk(await _sendNow('ATSP$want', 1500))) {
+              _log.error('ATSP$want rejected: cannot reach ${a.requestHex}');
+              return const [];
+            }
+            on = want;
+            redirected = true; // whatever follows, the protocol goes back
+          }
           final setup = [
-            'ATSH${a.requestHex}',
+            // 29-bit: the top byte (priority, 18) is its own command, the
+            // other three are the header proper.
+            if (a.is29Bit) ...[
+              'ATCP${a.requestHex.substring(0, 2)}',
+              'ATSH${a.requestHex.substring(2)}',
+            ] else
+              'ATSH${a.requestHex}',
             'ATCRA${a.responseHex}',
             // Extended addressing (BMW): the target address leads every
             // frame, flow control included — the ELM327 has to be told the
@@ -1679,8 +1715,16 @@ class ProductionOBDAdapter implements OBDAdapter {
               await _sendNow('ATFCSM0', 1500);
             }
             await _sendNow('ATAR', 1500);
-            final sh = await _sendNow('ATSH7DF', 1500);
-            if (!_isOk(sh)) _log.error('Could not restore the OBD header');
+            if (on != link) await _sendNow('ATSP$link', 1500);
+            // OBD-II's functional address, in the link's own width.
+            final restore = link == '7'
+                ? ['ATCP18', 'ATSHDB33F1']
+                : ['ATSH7DF'];
+            var restored = true;
+            for (final cmd in restore) {
+              restored = _isOk(await _sendNow(cmd, 1500)) && restored;
+            }
+            if (!restored) _log.error('Could not restore the OBD header');
           }
           // Back to the quick adaptive timing live polling wants.
           if (timingHeld && _connected) {
@@ -1692,11 +1736,18 @@ class ProductionOBDAdapter implements OBDAdapter {
     }
   }
 
-  Future<bool> _isCan11() async {
-    if (_can11 != null) return _can11!;
+  /// '6' (CAN 11-bit / 500k) or '7' (29-bit / 500k) — the two links
+  /// modules can be reached on — else null.
+  Future<String?> _canLink() async {
+    if (_can11 == true) return '6';
+    if (_canLinkProtocol != null) {
+      return _canLinkProtocol!.isEmpty ? null : _canLinkProtocol;
+    }
     // "6", or "A6" when it was found by the auto search.
     final r = _atReply('ATDPN', await _sendNow('ATDPN', 1500)) ?? '';
-    return _can11 = RegExp(r'^A?6$').hasMatch(r.toUpperCase());
+    final m = RegExp(r'^A?([67])$').firstMatch(r.toUpperCase());
+    _canLinkProtocol = m?.group(1) ?? '';
+    return m?.group(1);
   }
 
   static bool _isOk(String response) =>
@@ -1760,9 +1811,10 @@ class ProductionOBDAdapter implements OBDAdapter {
     ModuleAddress address,
     List<String> messages, {
     bool raw = false,
+    bool failureType = false,
   }) {
     for (final hex in messages) {
-      final dtcs = Uds.parseDtcs(hex, raw: raw);
+      final dtcs = Uds.parseDtcs(hex, raw: raw, failureType: failureType);
       if (dtcs != null) {
         return ModuleScanResult(module, ModuleScanStatus.read, dtcs);
       }
