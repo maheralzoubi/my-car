@@ -190,6 +190,26 @@ class FakeOBDAdapter implements OBDAdapter {
   /// Returned by [readServiceData].
   Map<int, List<int>> serviceDataToReturn = const {};
 
+  /// Returned by [discoverModules], after reporting progress in
+  /// [discoveryTotal] steps (stopping early when asked to).
+  List<DiscoveredModule> discoveredToReturn = const [];
+  int discoveryTotal = 4;
+  int discoveryRuns = 0;
+
+  @override
+  Future<List<DiscoveredModule>> discoverModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    discoveryRuns++;
+    for (var i = 1; i <= discoveryTotal; i++) {
+      if (shouldStop?.call() ?? false) return const [];
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      onProgress?.call(i, discoveryTotal);
+    }
+    return discoveredToReturn;
+  }
+
   /// Returned by [clearModuleDtcs]; every module cleared is recorded.
   CommandResult clearModuleResult = const CommandResult(
     CommandStatus.unreachable,

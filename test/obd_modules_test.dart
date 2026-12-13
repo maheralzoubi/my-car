@@ -870,6 +870,87 @@ void main() {
     });
   });
 
+  group('discoverModules', () {
+    SimCar unknownCar() => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: const {
+        // A module that answers on 708: 708 must never be probed itself.
+        '700': SimModule('708', {'3E00': '7E 00'}),
+        '7A0': SimModule('7A8', {
+          '3E00': '7E 00',
+          '22F197': '62 F1 97 41 42 53', // "ABS"
+          '22F187': '62 F1 87 31 32 33', // "123"
+          '1901FF': '59 01 FF 01 00 02',
+        }),
+        // There, but refusing: still a module.
+        '7C6': SimModule('7CE', {'3E00': '7F 3E 11'}),
+        // A 29-bit module, reached by switching the link for it.
+        '18DA28F1': SimModule('18DAF128', {'3E00': '7E 00'}),
+      },
+    );
+
+    test('finds every module that answers 3E 00, names what it can, and '
+        'never sends below 0x700, to 7DF, to 7E8–7EF or to an answer ID', () {
+      sim(unknownCar(), (rig) {
+        final progress = <int>[];
+        final found = rig.drive(
+          rig.adapter.discoverModules(
+            onProgress: (done, total) => progress.add(done),
+          ),
+        );
+        final by = {for (final m in found) m.requestHex: m};
+        expect(by.keys, containsAll(['700', '7A0', '7C6', '18DA28F1']));
+        expect(found, hasLength(4));
+        expect(by['700']!.responseHex, '708');
+        expect(by['7A0']!.systemName, 'ABS');
+        expect(by['7A0']!.partNumber, '123');
+        expect(by['7A0']!.dtcCountReply, '5901FF010002');
+        expect(by['7C6']!.reply, '7F3E11');
+        expect(by['18DA28F1']!.responseHex, '18DAF128');
+        expect(progress.last, 247 + 255); // 256 − 7DF − 7E8…7EF, 256 − F1
+
+        final probed = rig.elm.probedHeaders
+            .where((h) => h.length == 3)
+            .map((h) => int.parse(h, radix: 16));
+        expect(probed.every((id) => id >= 0x700), isTrue);
+        expect(probed, isNot(contains(0x7DF)));
+        expect(probed.where((id) => id >= 0x7E8 && id <= 0x7EF), isEmpty);
+        expect(probed, isNot(contains(0x708)));
+        expect(rig.elm.probedHeaders, isNot(contains('18DAF1F1')));
+
+        // Live polling's set-up is back.
+        expect(rig.elm.header, '7DF');
+        expect(rig.elm.headers, isFalse);
+        expect(rig.elm.canFilter, isNull);
+        expect(rig.elm.selectedProtocol, '6');
+      });
+    });
+
+    test('stopping ends the sweep between probes and skips naming', () {
+      sim(unknownCar(), (rig) {
+        var done = 0;
+        final skip = rig.elm.commands.length;
+        final found = rig.drive(
+          rig.adapter.discoverModules(
+            onProgress: (d, _) => done = d,
+            shouldStop: () => done >= 20,
+          ),
+        );
+        expect(done, 20);
+        expect(found.map((m) => m.requestHex), ['700']);
+        expect(rig.commandsAfter(skip), isNot(contains('22F197')));
+        expect(rig.elm.header, '7DF');
+      });
+    });
+
+    test('a stray frame in the 0x7xx range is not mistaken for a module', () {
+      expect(DiscoveredModule.answersProbe('7E00'), isTrue);
+      expect(DiscoveredModule.answersProbe('7F3E11'), isTrue);
+      expect(DiscoveredModule.answersProbe('6201'), isFalse);
+    });
+  });
+
   group('MG, BYD, Haval', () {
     test('picked from the VIN', () {
       expect(VehicleProfile.forVin('LSJA24U60MS123456'), VehicleProfile.mg);

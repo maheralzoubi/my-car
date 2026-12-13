@@ -282,6 +282,30 @@ class OBDService {
     return results;
   }
 
+  /// Sweeps the car for diagnostic modules ([OBDAdapter.discoverModules])
+  /// and pins what answered in the shareable log — for a maker with no
+  /// published addresses, the car is the only source. Started only by the
+  /// user; [shouldStop] ends it between two probes.
+  Future<List<DiscoveredModule>> discoverModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    const title = 'Module discovery';
+    if (!_initialized) return const [];
+    final found = await _withPollingPaused(
+      () => _adapter.discoverModules(
+        onProgress: onProgress,
+        shouldStop: shouldStop,
+      ),
+      const <DiscoveredModule>[],
+    );
+    OBDLog.instance.pin(title, [
+      if (found.isEmpty) 'no module answered 3E 00 at 0x700–0x7FF or 18DAxxF1',
+      for (final m in found) m.summary,
+    ]);
+    return found;
+  }
+
   /// Locks or unlocks the doors of the car with this [vin], when its maker
   /// has a known diagnostic locking command.
   ///

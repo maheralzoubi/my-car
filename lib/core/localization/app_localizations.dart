@@ -125,6 +125,19 @@ class AppLocalizations {
           'Raw bytes, exactly as the cluster answered. Copy and send them so '
           'the service intervals can be decoded correctly.',
       'service_data_copied': 'Service data copied.',
+      'discover_modules': 'Discover modules',
+      'discover_title': 'Look for this car\'s modules?',
+      'discover_body':
+          'For cars whose module addresses are not known yet (Changan, Geely, Chery…). The app asks every diagnostic address whether a module is there, with a request that changes nothing, then asks each one its name. It takes about three minutes.\n\nBefore you start: car parked, engine off, ignition on, doors unlocked. You can stop at any time.',
+      'discover_start': 'Start',
+      'discover_running': 'Looking for modules…',
+      'discover_stop': 'Stop',
+      'discover_results_title': 'Modules found',
+      'discover_none':
+          'No module answered at 0x700–0x7FF or 18DAxxF1. That does not mean the car has none: its modules may sit behind a gateway, or on addresses this search does not cover (BMW and Mercedes use 0x4xx–0x6xx, GM 0x24x).',
+      'discover_hint':
+          'Copy this and send it to us so this car can get its own module scan. It is also in the diagnostic log.',
+      'discover_copied': 'Copied. Send it to us so this car can be supported.',
       'cbs_items_found': 'This car tracks:',
       'cbs_unframed':
           'The service block could not be read as records. Send the bytes '
@@ -1051,6 +1064,19 @@ class AppLocalizations {
           'بايتات خام كما ردّت بها لوحة العدّادات تماماً. انسخها وأرسلها '
           'ليُفكّ ترميز فترات الصيانة بشكل صحيح.',
       'service_data_copied': 'تم نسخ بيانات الصيانة.',
+      'discover_modules': 'استكشاف الوحدات',
+      'discover_title': 'البحث عن وحدات هذه السيارة؟',
+      'discover_body':
+          'للسيارات التي لا تُعرف عناوين وحداتها بعد (شانجان، جيلي، شيري…). يسأل التطبيق كل عنوان تشخيص هل فيه وحدة، بطلب لا يغيّر شيئًا، ثم يسأل كل وحدة عن اسمها. يستغرق نحو ثلاث دقائق.\n\nقبل البدء: السيارة متوقفة، المحرك مطفأ، والتشغيل (الإشعال) على وضع ON، والأبواب غير مقفلة. تقدر توقف البحث في أي وقت.',
+      'discover_start': 'ابدأ',
+      'discover_running': 'جارٍ البحث عن الوحدات…',
+      'discover_stop': 'إيقاف',
+      'discover_results_title': 'الوحدات التي وُجدت',
+      'discover_none':
+          'لم تجب أي وحدة على العناوين 0x700–0x7FF أو 18DAxxF1. هذا لا يعني أن السيارة بلا وحدات: قد تكون خلف بوابة، أو على عناوين لا يغطيها هذا البحث (BMW ومرسيدس تستخدم 0x4xx–0x6xx، وجنرال موتورز 0x24x).',
+      'discover_hint':
+          'انسخ هذه النتيجة وأرسلها لنا حتى نضيف فحص الوحدات لهذه السيارة. وهي موجودة أيضًا في سجل التشخيص.',
+      'discover_copied': 'تم النسخ. أرسلها لنا حتى ندعم هذه السيارة.',
       'cbs_items_found': 'هذه السيارة تتابع:',
       'cbs_unframed':
           'تعذّرت قراءة كتلة الصيانة كسجلات. أرسل البايتات على أي حال — '

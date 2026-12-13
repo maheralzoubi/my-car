@@ -391,6 +391,142 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     );
   }
 
+  /// A discovery sweep is in flight.
+  bool _discovering = false;
+
+  /// Sweeps the car for modules (for makers with no published addresses)
+  /// and shows what answered, with a Copy button: the car is the only
+  /// source for these makers, so the result is meant to be sent to us.
+  Future<void> _discoverModules() async {
+    if (_discovering) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('discover_title'),
+          style: AppTextStyles.title,
+        ),
+        content: Text(
+          dialogContext.tr('discover_body'),
+          style: AppTextStyles.caption,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(dialogContext.tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(dialogContext.tr('discover_start')),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+
+    setState(() => _discovering = true);
+    final progress = ValueNotifier<(int, int)>((0, 1));
+    var stop = false;
+    // Progress with a Stop that really stops: the sweep checks it before
+    // every probe, so the car is not left being talked at.
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: KitColors.card,
+          title: Text(
+            dialogContext.tr('discover_running'),
+            style: AppTextStyles.title,
+          ),
+          content: ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (_, p, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: p.$1 / p.$2),
+                SizedBox(height: 8.h),
+                Text('${p.$1} / ${p.$2}', style: AppTextStyles.caption),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => stop = true,
+              child: Text(dialogContext.tr('discover_stop')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final found = await OBDService.instance.discoverModules(
+      onProgress: (done, total) => progress.value = (done, total),
+      shouldStop: () => stop,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(); // the progress dialog
+    progress.dispose();
+    setState(() => _discovering = false);
+
+    final text = found.map((m) => m.summary).join('\n');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('discover_results_title'),
+          style: AppTextStyles.title,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  found.isEmpty ? 'discover_none' : 'discover_hint',
+                ),
+                style: AppTextStyles.caption,
+              ),
+              if (text.isNotEmpty) ...[
+                SizedBox(height: 12.h),
+                SelectableText(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: AppTextStyles.caption.copyWith(
+                    fontFamily: 'monospace',
+                    color: AppColors.accentCyan,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.tr('discover_copied'))),
+                );
+              },
+              child: Text(dialogContext.tr('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(dialogContext.tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _shareLog() async {
     try {
       await Share.share(
@@ -796,6 +932,15 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
             label: context.tr('read_service_data'),
             onPressed: _readingService ? null : _readServiceData,
             icon: Icons.build_rounded,
+            variant: KitButtonVariant.ghost,
+            compact: true,
+            expand: false,
+          ),
+        if (_btState == _BtState.connected)
+          KitButton(
+            label: context.tr('discover_modules'),
+            onPressed: _discovering ? null : _discoverModules,
+            icon: Icons.radar_rounded,
             variant: KitButtonVariant.ghost,
             compact: true,
             expand: false,

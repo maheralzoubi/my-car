@@ -164,6 +164,14 @@ class FakeElm327 {
   /// The one CAN ID listened to (ATCRA); null = automatic (7E8–7EF).
   String? receiveFilter;
 
+  /// ATCF / ATCM: listen to every ID matching the filter under the mask.
+  /// ATCRA replaces them; ATAR drops both.
+  String? canFilter;
+  String? canMask;
+
+  /// Every probe the adapter sent on each header ('3E00' to '7A0' …).
+  final List<String> probedHeaders = [];
+
   /// ISO-TP extended address put in front of every frame (ATCEA hh).
   String? extendedAddress;
 
@@ -302,9 +310,23 @@ class FakeElm327 {
       }
       if (cmd.startsWith('ATCRA') && (cmd.length == 8 || cmd.length == 13)) {
         receiveFilter = cmd.substring(5);
+        canFilter = null;
+        canMask = null;
+        return 'OK';
+      }
+      if (cmd.startsWith('ATCF') && (cmd.length == 7 || cmd.length == 12)) {
+        canFilter = cmd.substring(4);
+        receiveFilter = null;
+        return 'OK';
+      }
+      if (cmd.startsWith('ATCM') && (cmd.length == 7 || cmd.length == 12)) {
+        canMask = cmd.substring(4);
+        receiveFilter = null;
         return 'OK';
       }
       if (cmd == 'ATAR') {
+        canFilter = null;
+        canMask = null;
         receiveFilter = null;
         return 'OK';
       }
@@ -394,6 +416,15 @@ class FakeElm327 {
     }
   }
 
+  /// Whether a frame from [id] gets past the receive filter.
+  bool _hears(String id) {
+    if (receiveFilter != null) return receiveFilter == id;
+    final f = canFilter, m = canMask;
+    if (f == null || m == null || f.length != id.length) return false;
+    final v = int.parse(id, radix: 16), mask = int.parse(m, radix: 16);
+    return v & mask == int.parse(f, radix: 16) & mask;
+  }
+
   /// Who answers [cmd] depends on where it is sent and what is listened to.
   String _busAnswer(String cmd) {
     final header = _header;
@@ -410,7 +441,8 @@ class FakeElm327 {
     final ext = extendedAddress;
     final key = ext == null ? header : '$header/$ext';
     final module = car.modules[key];
-    if (module == null || receiveFilter != module.responseId) return 'NO DATA';
+    if (cmd == '3E00') probedHeaders.add(key);
+    if (module == null || !_hears(module.responseId)) return 'NO DATA';
     if (module.needsLongTimeout && !timerHeldOpen) return 'NO DATA';
     final open = _openSessions.contains(key) ? module.inExtendedSession : null;
     final answer = open?[cmd] ?? module.responses[cmd] ?? 'NO DATA';
@@ -428,9 +460,16 @@ class FakeElm327 {
       final fcReaches =
           standard ||
           (fcUser && fcHeader == header && fcData == '300000');
-      return (losesConsecutiveFrames || !fcReaches) && answer.contains('0:')
+      final cut = (losesConsecutiveFrames || !fcReaches) &&
+              answer.contains('0:')
           ? answer.split('\n').take(2).join('\n')
           : answer;
+      // Headers on (a discovery probe): one raw single frame, its ID first.
+      if (headers && answer != 'NO DATA' && !answer.contains('0:')) {
+        final bytes = answer.split(' ');
+        return '${module.responseId} 0${bytes.length} ${bytes.join(' ')}';
+      }
+      return cut;
     }
     // Extended addressing is only modelled the way a real adapter was
     // logged: headers on, raw frames "ID F1 PCI data" (F1 being the

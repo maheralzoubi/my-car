@@ -23,7 +23,8 @@ class ModuleAddress {
     this.response, {
     this.extendedAddress,
     int? replyAddress,
-  }) : _replyAddress = replyAddress;
+  }) : _replyAddress = replyAddress,
+       receiveMask = null;
 
   /// BMW: every request goes to the tester ID 6F1 with the module's
   /// address as first data byte (ISO-TP extended addressing), and the
@@ -33,7 +34,8 @@ class ModuleAddress {
       : request = 0x6F1,
         response = 0x600 + ecu,
         extendedAddress = ecu,
-        _replyAddress = 0xF1;
+        _replyAddress = 0xF1,
+        receiveMask = null;
 
   /// Honda / Acura: 29-bit normal fixed addressing (ISO 15765-4), the
   /// tester always F1 — requests on `18DA<target>F1`, answers on
@@ -42,7 +44,35 @@ class ModuleAddress {
       : request = 0x18DA00F1 | (target << 8),
         response = 0x18DAF100 | target,
         extendedAddress = null,
+        _replyAddress = null,
+        receiveMask = null;
+
+  /// A discovery probe to an 11-bit [request] ID: nobody knows where an
+  /// answer would come from, so every ID 0x700–0x7FF is listened to
+  /// ([response] is the filter, [receiveMask] its mask) and printed with
+  /// its header, to tell who answered.
+  const ModuleAddress.probe(this.request)
+      : response = 0x700,
+        receiveMask = 0x700,
+        extendedAddress = null,
         _replyAddress = null;
+
+  /// A discovery probe to 29-bit target [target] (`18DA<target>F1`),
+  /// listening to any `18DAF1xx`.
+  const ModuleAddress.probe29(int target)
+      : request = 0x18DA00F1 | (target << 8),
+        response = 0x18DAF100,
+        receiveMask = 0x1FFFFF00,
+        extendedAddress = null,
+        _replyAddress = null;
+
+  /// Set for a discovery probe: listen to every ID matching [response]
+  /// under this mask (ATCF / ATCM) instead of [response] alone.
+  final int? receiveMask;
+
+  bool get isProbe => receiveMask != null;
+
+  String? get receiveMaskHex => receiveMask == null ? null : _hex(receiveMask!);
 
   final int request;
   final int response;
@@ -1126,6 +1156,87 @@ class VehicleProfile {
       if (p.brands.any(maker.startsWith)) return p;
     }
     return null;
+  }
+}
+
+/// A module that answered the discovery sweep: where it was asked, where
+/// it answered, and what it says about itself. For a maker with no
+/// published addresses, this is how a profile is built — from a real car.
+class DiscoveredModule {
+  const DiscoveredModule({
+    required this.request,
+    required this.response,
+    required this.reply,
+    this.systemName,
+    this.partNumber,
+    this.dtcCountReply,
+  });
+
+  final int request;
+  final int response;
+
+  /// Its answer to `3E 00`: `7E00`, or a refusal `7F3Exx` — either proves
+  /// a module is there.
+  final String reply;
+
+  /// `22 F197` (systemNameOrEngineType) as text — often says "ABS", "SRS"
+  /// or "EPS" outright. Null when not answered.
+  final String? systemName;
+
+  /// `22 F187` (spare part number) as text. Null when not answered.
+  final String? partNumber;
+
+  /// Its first answer to `19 01 FF` (number of faults), raw: `5901…` says
+  /// it reads faults with UDS 19, `7F19xx` that it refuses it.
+  final String? dtcCountReply;
+
+  bool get is29Bit => request > 0x7FF;
+
+  String get requestHex => _hex(request);
+  String get responseHex => _hex(response);
+
+  static String _hex(int id) => id
+      .toRadixString(16)
+      .toUpperCase()
+      .padLeft(id > 0x7FF ? 8 : 3, '0');
+
+  DiscoveredModule identified({
+    String? systemName,
+    String? partNumber,
+    String? dtcCountReply,
+  }) => DiscoveredModule(
+    request: request,
+    response: response,
+    reply: reply,
+    systemName: systemName,
+    partNumber: partNumber,
+    dtcCountReply: dtcCountReply,
+  );
+
+  /// One line for the log and the copy button.
+  String get summary => [
+    '$requestHex → $responseHex',
+    reply,
+    if (systemName != null) 'name "$systemName"',
+    if (partNumber != null) 'part "$partNumber"',
+    if (dtcCountReply != null) '19 01: $dtcCountReply',
+  ].join(' · ');
+
+  /// Printable ASCII of [bytes], trimmed; null when nothing printable.
+  static String? text(List<int>? bytes) {
+    if (bytes == null) return null;
+    final t = String.fromCharCodes(
+      bytes.where((b) => b >= 0x20 && b < 0x7F),
+    ).trim();
+    return t.isEmpty ? null : t;
+  }
+
+  /// Whether [payload] answers a `3E 00` probe — positively or with a
+  /// refusal. Anything else seen in the listening window is ignored: on
+  /// some cars ordinary traffic shares the 0x7xx range.
+  static bool answersProbe(String payload) {
+    final hex = payload.toUpperCase();
+    return hex.startsWith('7E00') || hex.startsWith('7F3E');
   }
 }
 

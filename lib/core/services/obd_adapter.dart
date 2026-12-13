@@ -304,6 +304,19 @@ abstract class OBDAdapter {
   /// must then say the state is unknown, not assume it.
   Future<Map<CarLock, DoorLock>?> readLockStatus(VehicleProfile profile);
 
+  /// Looks for diagnostic modules on a car whose maker publishes no
+  /// addresses: sends `3E 00` (TesterPresent — asks nothing, changes
+  /// nothing) to every 11-bit ID 0x700–0x7FF and every 29-bit
+  /// `18DA<target>F1`, then asks each module that answered for its name,
+  /// part number and fault count. [onProgress] is told how far it got;
+  /// [shouldStop] is checked before every probe, and stopping skips the
+  /// second step. Read-only throughout, but it talks to hundreds of IDs:
+  /// only ever started by the user, with the car parked.
+  Future<List<DiscoveredModule>> discoverModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  });
+
   /// Clears every stored fault in one module of [profile].
   ///
   /// Standard OBD-II mode 04 ([clearDtcs]) only reaches the engine; this
@@ -1501,6 +1514,122 @@ class ProductionOBDAdapter implements OBDAdapter {
   }
 
   @override
+  Future<List<DiscoveredModule>> discoverModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    if (!_connected) return const [];
+    // 0x700–0x7FF is where diagnostics live by convention; lower IDs carry
+    // live vehicle data, and a frame sent there is injected traffic, not a
+    // question. Never 7DF (OBD-II functional) nor 7E8–7EF (the engine's own
+    // answers), and never an ID a module was just seen answering on.
+    final ids = [
+      for (var id = 0x700; id <= 0x7FF; id++)
+        if (id != 0x7DF && (id < 0x7E8 || id > 0x7EF)) id,
+    ];
+    // 29-bit normal fixed addressing; F1 is the tester itself.
+    final targets = [
+      for (var t = 0; t <= 0xFF; t++)
+        if (t != 0xF1) t,
+    ];
+    final total = ids.length + targets.length;
+    final found = <DiscoveredModule>[];
+    var stopped = false;
+
+    await _withModules((request) async {
+      final answeredOn = <int>{};
+      var done = 0;
+      Future<bool> probe(ModuleAddress a) async {
+        if (shouldStop?.call() ?? false) {
+          stopped = true;
+          return false;
+        }
+        if (!answeredOn.contains(a.request)) {
+          final lines = await request(a, '3E00');
+          if (lines == null) return false; // the adapter cannot do it
+          for (final (id, payload) in _probeReplies(lines, a.is29Bit)) {
+            if (!DiscoveredModule.answersProbe(payload)) continue;
+            if (!answeredOn.add(id)) continue;
+            found.add(
+              DiscoveredModule(
+                request: a.request,
+                response: id,
+                reply: payload,
+              ),
+            );
+          }
+        }
+        onProgress?.call(++done, total);
+        return true;
+      }
+
+      for (final id in ids) {
+        if (!await probe(ModuleAddress.probe(id))) return;
+      }
+      for (final t in targets) {
+        if (!await probe(ModuleAddress.probe29(t))) return;
+      }
+    });
+    _log.event(
+      'Discovery: ${found.length} module(s) answered'
+      '${stopped ? ' (stopped early)' : ''}',
+    );
+    if (stopped || found.isEmpty) return found;
+
+    // Second pass, each module at its own pair with the full answer window:
+    // what it calls itself, its part number, and whether it counts faults
+    // with UDS 19.
+    final identified = <DiscoveredModule>[];
+    await _withModules((request) async {
+      for (final m in found) {
+        final a = ModuleAddress(m.request, m.response);
+        final name = await request(a, Uds.readDidRequest(0xF197));
+        if (name == null) return;
+        final part = await request(a, Uds.readDidRequest(0xF187)) ?? [];
+        final count = await request(a, '1901FF') ?? [];
+        identified.add(
+          m.identified(
+            systemName: DiscoveredModule.text(
+              name.map((p) => Uds.didData(p, 0xF197)).nonNulls.firstOrNull,
+            ),
+            partNumber: DiscoveredModule.text(
+              part.map((p) => Uds.didData(p, 0xF187)).nonNulls.firstOrNull,
+            ),
+            dtcCountReply: count.firstOrNull,
+          ),
+        );
+      }
+    });
+    // A module the second pass never reached keeps what the sweep found.
+    return [...identified, ...found.skip(identified.length)];
+  }
+
+  /// The frames in a headers-on probe answer: CAN ID and single-frame
+  /// payload ("7A8 02 7E 00" → (0x7A8, "7E00")). Anything that is not a
+  /// whole single frame is skipped.
+  static Iterable<(int, String)> _probeReplies(
+    List<String> lines,
+    bool bits29,
+  ) sync* {
+    final idLength = bits29 ? 8 : 3;
+    for (final raw in lines) {
+      final line = raw.replaceAll(' ', '').toUpperCase();
+      if (line.length < idLength + 4) continue;
+      if (!RegExp(r'^[0-9A-F]+$').hasMatch(line)) continue;
+      final id = int.parse(line.substring(0, idLength), radix: 16);
+      final pci = int.parse(
+        line.substring(idLength, idLength + 2),
+        radix: 16,
+      );
+      final n = pci & 0x0F;
+      if (pci >> 4 != 0 || n == 0) continue;
+      final data = line.substring(idLength + 2);
+      if (data.length < n * 2) continue;
+      yield (id, data.substring(0, n * 2));
+    }
+  }
+
+  @override
   Future<List<int>?> readModuleData(ModuleAddress address, int did) async {
     List<int>? data;
     await _withModules((request) async {
@@ -1599,6 +1728,10 @@ class ProductionOBDAdapter implements OBDAdapter {
         var extendedTried = false;
         // User flow control is on for a normally-addressed module.
         var customFc = false;
+        // Discovery probes: the receive filter/mask the ELM holds now (null
+        // = not probing), and whether headers were ever turned on for one.
+        String? probeFilter;
+        var probed = false;
         var usable = true;
         Future<List<String>?> request(ModuleAddress a, String hex) async {
           if (!usable || !_connected) return null;
@@ -1624,7 +1757,18 @@ class ProductionOBDAdapter implements OBDAdapter {
               'ATSH${a.requestHex.substring(2)}',
             ] else
               'ATSH${a.requestHex}',
-            'ATCRA${a.responseHex}',
+            // A probe listens to a whole range, headers on to tell who
+            // answered; a module to its one reply ID.
+            if (a.isProbe) ...[
+              if (probeFilter != '${a.responseHex}/${a.receiveMaskHex}') ...[
+                'ATCF${a.responseHex}',
+                'ATCM${a.receiveMaskHex}',
+                'ATH1',
+              ],
+            ] else ...[
+              'ATCRA${a.responseHex}',
+              if (probeFilter != null && ext == null) 'ATH0',
+            ],
             // Extended addressing (BMW): the target address leads every
             // frame, flow control included — the ELM327 has to be told the
             // whole flow-control frame (address, 30 = continue, no limits).
@@ -1654,6 +1798,22 @@ class ProductionOBDAdapter implements OBDAdapter {
           }
           extended = ext != null;
           if (extended) customFc = false; // the setup above set its own
+
+          // Probes wait ~200 ms for an answer rather than the ~1 s a
+          // gateway-routed module may need: hundreds of IDs are asked and
+          // most say nothing. A real module is asked again afterwards with
+          // the full window.
+          if (a.isProbe && probeFilter == null) {
+            await _sendNow('ATST32', 1500);
+          } else if (!a.isProbe && probeFilter != null && timingHeld) {
+            await _sendNow('ATSTFF', 1500);
+          }
+          if (a.isProbe) {
+            probeFilter = '${a.responseHex}/${a.receiveMaskHex}';
+            probed = true;
+            return _lines(await _sendNow(hex, 4000));
+          }
+          probeFilter = null;
 
           // The ELM327's automatic flow control only knows the standard
           // pairing (reply on request + 8, e.g. 7E0/7E8). A module that
@@ -1714,6 +1874,8 @@ class ProductionOBDAdapter implements OBDAdapter {
             } else if (customFc) {
               await _sendNow('ATFCSM0', 1500);
             }
+            if (probed && !extendedTried) await _sendNow('ATH0', 1500);
+            // Also drops a probe's filter and mask.
             await _sendNow('ATAR', 1500);
             if (on != link) await _sendNow('ATSP$link', 1500);
             // OBD-II's functional address, in the link's own width.
