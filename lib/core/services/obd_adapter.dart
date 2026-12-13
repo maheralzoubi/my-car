@@ -304,6 +304,16 @@ abstract class OBDAdapter {
   /// must then say the state is unknown, not assume it.
   Future<Map<CarLock, DoorLock>?> readLockStatus(VehicleProfile profile);
 
+  /// Clears every stored fault in one module of [profile].
+  ///
+  /// Standard OBD-II mode 04 ([clearDtcs]) only reaches the engine; this
+  /// is how the airbag, ABS and body modules are cleared, and it works on
+  /// any maker whose modules answer at all.
+  Future<CommandResult> clearModuleDtcs(
+    VehicleProfile profile,
+    VehicleModule module,
+  );
+
   /// Reads [profile]'s service identifiers ([VehicleProfile.serviceData])
   /// in one session: identifier to the bytes it answered with. An
   /// identifier the module does not implement is absent, so an empty map
@@ -1373,12 +1383,53 @@ class ProductionOBDAdapter implements OBDAdapter {
         );
 
         // A refusal means the address is right and the module is simply
-        // not willing to answer 0x19 yet — airbag and body modules
-        // typically want an extended session first, while ABS answers in
-        // the default one. Only retry a refusal: a module that said
-        // nothing at all is absent or on another address, and asking it
-        // twice just costs a second timeout on every scan.
-        if (result.status == ModuleScanStatus.refused) {
+        // not answering 0x19. Which retry is worth making depends on why.
+        // Only retry a refusal: a module that said nothing at all is
+        // absent or on another address, and asking it twice just costs a
+        // second timeout on every scan.
+        final nrc = payloads
+            .map((p) => Uds.negativeCode(p, 0x19))
+            .nonNulls
+            .firstOrNull;
+        final noSuchService =
+            nrc == Uds.nrcServiceNotSupported ||
+            nrc == Uds.nrcSubFunctionNotSupported;
+
+        // The module does not have service 0x19 at all — a session will
+        // not conjure one up. Ask the way this maker's older modules do.
+        if (noSuchService && profile.dtcFallback != null) {
+          final kwp = await request(e.value, Uds.kwpReadDtcsRequest);
+          if (kwp == null) return;
+          final codes = kwp
+              .map(Uds.parseKwpDtcs)
+              .nonNulls
+              .expand((c) => c)
+              .toList();
+          if (kwp.any((p) => Uds.parseKwpDtcs(p) != null)) {
+            result = ModuleScanResult(
+              e.key,
+              ModuleScanStatus.read,
+              codes.toSet().toList(),
+            );
+          } else {
+            final kwpNrc = kwp
+                .map((p) => Uds.negativeCode(p, 0x13))
+                .nonNulls
+                .firstOrNull;
+            // It refused this way too: report the second answer, which is
+            // the more specific one. If it said nothing at all, keep the
+            // first — the module is demonstrably there and refusing, and
+            // calling that "no reply" would point at the wrong problem.
+            if (kwpNrc != null) {
+              result = ModuleScanResult(
+                e.key,
+                ModuleScanStatus.refused,
+                const [],
+                _moduleDetail(e.value, kwp, kwpNrc, 0x13),
+              );
+            }
+          }
+        } else if (result.status == ModuleScanStatus.refused) {
           final opened = await request(e.value, Uds.extendedSessionRequest);
           if (opened == null) return;
           if (opened.any(Uds.openedExtendedSession)) {
@@ -1695,6 +1746,39 @@ class ProductionOBDAdapter implements OBDAdapter {
     final status = profile.lockStatus;
     if (status == null) return null;
     return LockStatus.decode(await readModuleData(status.address, status.did));
+  }
+
+  @override
+  Future<CommandResult> clearModuleDtcs(
+    VehicleProfile profile,
+    VehicleModule module,
+  ) async {
+    final address = profile.modules[module];
+    if (address == null) {
+      return const CommandResult(CommandStatus.unsupported);
+    }
+    if (!_connected) {
+      return const CommandResult(CommandStatus.unreachable);
+    }
+
+    var result = const CommandResult(CommandStatus.unreachable);
+    await _withModules((request) async {
+      final payloads = await request(address, Uds.clearDtcsRequest);
+      if (payloads == null) return;
+      if (payloads.any(Uds.clearedDtcs)) {
+        result = const CommandResult(CommandStatus.done);
+        return;
+      }
+      final nrc = payloads
+          .map((p) => Uds.negativeCode(p, 0x14))
+          .nonNulls
+          .firstOrNull;
+      result = CommandResult(
+        nrc != null ? CommandStatus.refused : CommandStatus.noReply,
+        _moduleDetail(address, payloads, nrc, 0x14),
+      );
+    });
+    return result;
   }
 
   @override

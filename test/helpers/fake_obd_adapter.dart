@@ -158,8 +158,13 @@ class FakeOBDAdapter implements OBDAdapter {
   @override
   Future<String?> getVin() async => vinToReturn;
 
+  /// How many times [scanModules] ran — a re-read after clearing shows up
+  /// here rather than having to be inferred from the results.
+  int scanModulesCalls = 0;
+
   @override
   Future<List<ModuleScanResult>> scanModules(VehicleProfile profile) async {
+    scanModulesCalls++;
     scannedProfile = profile;
     return List.of(moduleResults);
   }
@@ -184,6 +189,21 @@ class FakeOBDAdapter implements OBDAdapter {
 
   /// Returned by [readServiceData].
   Map<int, List<int>> serviceDataToReturn = const {};
+
+  /// Returned by [clearModuleDtcs]; every module cleared is recorded.
+  CommandResult clearModuleResult = const CommandResult(
+    CommandStatus.unreachable,
+  );
+  final List<VehicleModule> clearedModules = [];
+
+  @override
+  Future<CommandResult> clearModuleDtcs(
+    VehicleProfile profile,
+    VehicleModule module,
+  ) async {
+    clearedModules.add(module);
+    return clearModuleResult;
+  }
 
   @override
   Future<Map<int, List<int>>> readServiceData(VehicleProfile profile) async =>

@@ -134,6 +134,7 @@ void main() {
           'ATSH7B0', 'ATCRA7B8', '19020D',
           'ATSH780', 'ATCRA788', '19020D',
           'ATSH7A1', 'ATCRA7A9', '19020D',
+          'ATSH7C0', 'ATCRA7C8', '19020D',
           'ATAR', 'ATSH7DF',
           ...released,
         ]);
@@ -141,6 +142,7 @@ void main() {
           VehicleModule.abs,
           VehicleModule.airbag,
           VehicleModule.steering,
+          VehicleModule.cluster,
         ]);
         expect(results[0].status, ModuleScanStatus.read);
         expect(results[0].dtcs, ['C0035', '~C1201']);
@@ -575,6 +577,212 @@ void main() {
         );
         expect(r.status, CommandStatus.unreachable);
         expect(r.ok, isFalse);
+      });
+    });
+  });
+
+  group('Toyota KWP fault reads', () {
+    SimCar toyotaKwp(Map<String, SimModule> modules) => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: modules,
+    );
+
+    test('a module without service 0x19 is read with 13 80 instead', () {
+      final car = toyotaKwp(const {
+        // The airbag: UDS not supported, KWP answers with two codes.
+        '780': SimModule('788', {
+          '19020D': '7F 19 11',
+          '1380': '53 02 80 10 41 23',
+        }),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.toyota),
+        );
+        final airbag = results.firstWhere(
+          (r) => r.module == VehicleModule.airbag,
+        );
+        expect(airbag.status, ModuleScanStatus.read);
+        expect(airbag.dtcs, ['B0010', 'C0123']);
+        // It asked the UDS way first, then the KWP way — and did not
+        // waste a round trip opening a session that cannot help.
+        final asked = rig
+            .commandsAfter(skip)
+            .where((c) => !c.startsWith('AT'))
+            .toList();
+        expect(asked.contains('1380'), isTrue);
+        expect(asked.contains('1003'), isFalse);
+      });
+    });
+
+    test('an empty KWP answer is "no faults", not a failure', () {
+      final car = toyotaKwp(const {
+        '780': SimModule('788', {'19020D': '7F 19 11', '1380': '53 00'}),
+      });
+      sim(car, (rig) {
+        final airbag = rig
+            .drive(rig.adapter.scanModules(VehicleProfile.toyota))
+            .firstWhere((r) => r.module == VehicleModule.airbag);
+        expect(airbag.status, ModuleScanStatus.read);
+        expect(airbag.dtcs, isEmpty);
+      });
+    });
+
+    test('a KWP answer carrying fewer codes than it promised is never '
+        '"no faults"', () {
+      final car = toyotaKwp(const {
+        // Says three codes, sends one.
+        '780': SimModule('788', {'19020D': '7F 19 11', '1380': '53 03 80 10'}),
+      });
+      sim(car, (rig) {
+        final airbag = rig
+            .drive(rig.adapter.scanModules(VehicleProfile.toyota))
+            .firstWhere((r) => r.module == VehicleModule.airbag);
+        expect(airbag.status, isNot(ModuleScanStatus.read));
+        expect(airbag.dtcs, isEmpty);
+      });
+    });
+
+    test('a module that has neither service reports what it sent', () {
+      final car = toyotaKwp(const {
+        '780': SimModule('788', {'19020D': '7F 19 11', '1380': '7F 13 11'}),
+      });
+      sim(car, (rig) {
+        final airbag = rig
+            .drive(rig.adapter.scanModules(VehicleProfile.toyota))
+            .firstWhere((r) => r.module == VehicleModule.airbag);
+        expect(airbag.status, ModuleScanStatus.refused);
+        expect(airbag.detail, '780 → 7F 13 11 serviceNotSupported');
+      });
+    });
+
+    test('a maker with no fallback still escalates the session instead', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '6F1/01': SimModule('601', {
+            '19020D': '7F 19 11',
+            '1003': '50 03 00 32 01 F4',
+            '1001': '50 01',
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        rig.drive(rig.adapter.scanModules(VehicleProfile.bmw));
+        final asked = rig
+            .commandsAfter(skip)
+            .where((c) => !c.startsWith('AT'))
+            .toList();
+        // BMW has no KWP fallback, so 0x19 unsupported still means "try a
+        // session" rather than silently sending Toyota's request.
+        expect(asked.contains('1380'), isFalse);
+        expect(asked.contains('1003'), isTrue);
+      });
+    });
+  });
+
+  group('clearModuleDtcs', () {
+    test('clears one module with 14 FFFFFF and reports the confirmation', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '780': SimModule('788', {'14FFFFFF': '54'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.clearModuleDtcs(
+            VehicleProfile.toyota,
+            VehicleModule.airbag,
+          ),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['14FFFFFF'],
+        );
+      });
+    });
+
+    test('a refusal is reported, never as a successful clear', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          // conditionsNotCorrect: engine running, ignition off, etc.
+          '780': SimModule('788', {'14FFFFFF': '7F 14 22'}),
+        },
+      );
+      sim(car, (rig) {
+        final r = rig.drive(
+          rig.adapter.clearModuleDtcs(
+            VehicleProfile.toyota,
+            VehicleModule.airbag,
+          ),
+        );
+        expect(r.status, CommandStatus.refused);
+        expect(r.ok, isFalse);
+        expect(r.detail, '780 → 7F 14 22 conditionsNotCorrect');
+      });
+    });
+
+    test('a silent module is "no reply", not a clear', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {'780': SimModule('788', {})},
+      );
+      sim(car, (rig) {
+        final r = rig.drive(
+          rig.adapter.clearModuleDtcs(
+            VehicleProfile.toyota,
+            VehicleModule.airbag,
+          ),
+        );
+        expect(r.status, CommandStatus.noReply);
+      });
+    });
+
+    test('a module this maker has no address for sends nothing', () {
+      sim(toyota(), (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.clearModuleDtcs(
+            VehicleProfile.toyota,
+            VehicleModule.body, // Toyota profile has no body address yet
+          ),
+        );
+        expect(r.status, CommandStatus.unsupported);
+        expect(rig.commandsAfter(skip), isEmpty);
+      });
+    });
+
+    test('BMW modules clear through extended addressing like any other '
+        'request', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '6F1/01': SimModule('601', {'14FFFFFF': '54'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.clearModuleDtcs(
+            VehicleProfile.bmw,
+            VehicleModule.airbag,
+          ),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(rig.commandsAfter(skip), contains('ATCEA01'));
+        expect(rig.elm.extendedAddress, isNull); // put back afterwards
       });
     });
   });

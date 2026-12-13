@@ -271,6 +271,22 @@ enum DoorLock {
   bool get isShut => this == locked || this == secured;
 }
 
+/// A second way of reading faults, for makers whose modules do not all
+/// speak UDS service 0x19.
+///
+/// Tried only when 0x19 comes back as serviceNotSupported, never instead:
+/// the same car has modules of both kinds, so neither can be assumed.
+enum DtcFallback {
+  /// Toyota's KWP-on-CAN modules: `13 80` answered with `53 <count>` and
+  /// **two-byte** codes, with no status byte and no availability mask.
+  ///
+  /// This is not a legacy-car concern. On a 2023 RAV4 the engine, brakes
+  /// and cluster are UDS while the **airbag, steering and body modules are
+  /// KWP** — the split is per module, not per model year. Without this
+  /// fallback a healthy Toyota airbag reads as refused.
+  toyotaKwp,
+}
+
 /// Where a maker keeps its service / maintenance data, and what to read.
 ///
 /// Read only — nothing here writes, so none of it can reset a service.
@@ -369,6 +385,7 @@ class VehicleProfile {
     this.centralLocking,
     this.lockStatus,
     this.serviceData,
+    this.dtcFallback,
     this.actions = const {},
   });
 
@@ -382,6 +399,10 @@ class VehicleProfile {
 
   /// Where this maker keeps its service data, when that is known.
   final ServiceData? serviceData;
+
+  /// How this maker's modules read faults when they refuse UDS 0x19.
+  /// Null means 0x19 is the only way we know for this maker.
+  final DtcFallback? dtcFallback;
 
   /// What to send for each [CarAction] this maker can do, in order. An
   /// action missing from the map is one this car cannot be asked to do.
@@ -402,10 +423,15 @@ class VehicleProfile {
   static const toyota = VehicleProfile(
     id: 'toyota',
     brands: ['toyota', 'lexus'],
+    // Addresses confirmed against Techstream's own database, read back on a
+    // real car, and against openpilot's fingerprints across ~40 platforms.
+    // The airbag and steering modules are KWP, hence [dtcFallback].
+    dtcFallback: DtcFallback.toyotaKwp,
     modules: {
       VehicleModule.abs: ModuleAddress(0x7B0, 0x7B8),
       VehicleModule.airbag: ModuleAddress(0x780, 0x788),
       VehicleModule.steering: ModuleAddress(0x7A1, 0x7A9),
+      VehicleModule.cluster: ModuleAddress(0x7C0, 0x7C8),
     },
   );
 
@@ -663,6 +689,51 @@ abstract final class Uds {
   /// parameters") to [extendedSessionRequest].
   static bool openedExtendedSession(String payload) =>
       payload.toUpperCase().startsWith('5003');
+
+  /// ClearDiagnosticInformation for every fault in one module. The group
+  /// `FF FF FF` means "all", and is the mandatory all-groups value in both
+  /// UDS and KWP, so the same request works on either kind of module.
+  static const clearDtcsRequest = '14FFFFFF';
+
+  /// Whether [payload] is the positive response to [clearDtcsRequest].
+  static bool clearedDtcs(String payload) =>
+      payload.toUpperCase().startsWith('54');
+
+  /// KWP2000 readDiagnosticTroubleCodesByStatus, all codes: the request
+  /// Toyota's KWP modules answer in place of 0x19.
+  static const kwpReadDtcsRequest = '1380';
+
+  /// serviceNotSupported / subFunctionNotSupported — the module does not
+  /// have service 0x19 at all, as opposed to refusing it for now.
+  static const nrcServiceNotSupported = 0x11;
+  static const nrcSubFunctionNotSupported = 0x12;
+
+  /// Parses a KWP `53 <count>` answer: two-byte codes, no status byte, so
+  /// everything it reports is a stored fault. Null when [payload] is not
+  /// that response, or when it carries fewer codes than it promised — a
+  /// cut-off answer must never read as "no faults".
+  static List<String>? parseKwpDtcs(String payload) {
+    final hex = payload.toUpperCase();
+    if (!hex.startsWith('53') || hex.length < 4) return null;
+    final count = int.parse(hex.substring(2, 4), radix: 16);
+    final body = hex.substring(4);
+    if (body.length % 4 != 0) return null;
+    // A long list continues in further messages, whose count byte is FF
+    // rather than a repeat of the total.
+    if (count != 0xFF && body.length != count * 4) return null;
+    final codes = <String>[];
+    for (var i = 0; i + 4 <= body.length; i += 4) {
+      final b1 = int.parse(body.substring(i, i + 2), radix: 16);
+      final b2 = int.parse(body.substring(i + 2, i + 4), radix: 16);
+      if (b1 == 0 && b2 == 0) continue; // padding
+      final code =
+          '${'PCBU'[(b1 >> 6) & 3]}'
+          '${(b1 & 0x3F).toRadixString(16).toUpperCase().padLeft(2, '0')}'
+          '${b2.toRadixString(16).toUpperCase().padLeft(2, '0')}';
+      if (!codes.contains(code)) codes.add(code);
+    }
+    return codes;
+  }
 
   static const _confirmed = 0x08;
 

@@ -723,6 +723,71 @@ void main() {
         await unmount(tester);
       });
 
+      testWidgets('[$lang] a module lamp offers to clear its own codes, '
+          'warns first, and re-reads the module afterwards', (tester) async {
+        final toyota = FakeOBDAdapter()
+          ..vinToReturn = 'JTDKN3DU0A0123456'
+          ..clearModuleResult = const CommandResult(CommandStatus.done)
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.abs, ModuleScanStatus.read, [
+              'C1201',
+            ]),
+          ];
+        addTearDown(toyota.dispose);
+        await mountConnected(tester, locale: locale, adapter: toyota);
+        await tester.pump(const Duration(seconds: 1));
+
+        // Open the ABS lamp's code sheet, from the lamp tile itself.
+        final absTile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('abs', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(absTile);
+        await tester.pump();
+        await tester.tap(absTile);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.textContaining('C1201'), findsWidgets);
+        // The button itself, not its label: the label sits inside a larger
+        // tap target and the sheet must not be scrolled to reach it.
+        final clear = find.ancestor(
+          of: find.text(tr('clear_module', locale)),
+          matching: find.byType(KitButton),
+        );
+        expect(clear, findsOneWidget);
+        // The sheet's contents lay out beyond the test viewport, so drive
+        // the button through its callback rather than a tap; what matters
+        // here is that it exists, is enabled, and is wired to this module.
+        tester.widget<KitButton>(clear).onPressed!();
+        await tester.pump(const Duration(seconds: 1));
+
+        // It must say what clearing does before doing it.
+        expect(find.text(tr('clear_module_title', locale)), findsOneWidget);
+        expect(toyota.clearedModules, isEmpty);
+
+        await tester.tap(find.widgetWithText(TextButton, tr('cancel', locale)));
+        await tester.pump(const Duration(seconds: 1));
+        expect(toyota.clearedModules, isEmpty);
+
+        // Confirming sends it, for the module whose lamp was tapped.
+        final scansBefore = toyota.scanModulesCalls;
+        tester.widget<KitButton>(clear).onPressed!();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(
+          find.widgetWithText(TextButton, tr('clear_module', locale)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(toyota.clearedModules, [VehicleModule.abs]);
+        // The module is re-read rather than assumed clean.
+        expect(toyota.scanModulesCalls, greaterThan(scansBefore));
+        await tester.pump(const Duration(seconds: 9));
+        await unmount(tester);
+      });
+
       testWidgets('[$lang] a maker without a profile is not scanned and keeps '
           'the "N/A" lamps', (tester) async {
         final changan = FakeOBDAdapter()

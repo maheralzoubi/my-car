@@ -140,6 +140,15 @@ class AppLocalizations {
       'brakes': 'Brakes',
       'warning_lights': 'Warning Lights',
       'dash_lamp_na': 'N/A',
+      'clear_module': 'Clear these codes',
+      'clear_module_title': 'Clear the stored codes?',
+      'clear_module_body':
+          'This erases the codes from the module. It does not repair '
+          'anything: if the fault is still there the light comes back, and '
+          'until it does you have no warning. Clear only after the cause '
+          'has been fixed.',
+      'clear_module_done': 'Cleared. Re-reading the module…',
+      'clear_module_failed': 'The module did not clear its codes.',
       'dash_lamps_limited_body': 'Airbag, ABS, traction, steering and body warnings come from separate modules. A standard OBD-II scan only shows them if the engine computer reports them — N/A means not checked, not OK.',
       'recent_scans': 'Recent Scans',
       'no_scans_yet': 'No scans yet. Run a diagnostic to see results here.',
@@ -1038,6 +1047,14 @@ class AppLocalizations {
       'brakes': 'الفرامل',
       'warning_lights': 'أضواء التحذير',
       'dash_lamp_na': 'غير متاح',
+      'clear_module': 'مسح هذه الأكواد',
+      'clear_module_title': 'مسح الأكواد المخزّنة؟',
+      'clear_module_body':
+          'هذا يمسح الأكواد من الوحدة، ولا يُصلح شيئاً: إن كان العطل ما زال '
+          'موجوداً ستعود اللمبة، وإلى أن تعود تكون بلا إنذار. امسحها بعد '
+          'إصلاح السبب فقط.',
+      'clear_module_done': 'تم المسح. جارٍ إعادة قراءة الوحدة…',
+      'clear_module_failed': 'لم تمسح الوحدة أكوادها.',
       'dash_lamps_limited_body': 'تحذيرات الوسائد الهوائية ونظام ABS والتحكم بالجر والتوجيه والهيكل تأتي من وحدات منفصلة. لا يُظهرها فحص OBD-II القياسي إلا إذا أبلغ عنها حاسوب المحرك — "غير متاح" تعني أنها لم تُفحص، وليس أنها سليمة.',
       'recent_scans': 'عمليات الفحص الأخيرة',
       'no_scans_yet': 'لا توجد عمليات فحص بعد. قم بتشغيل تشخيص لرؤية النتائج هنا.',

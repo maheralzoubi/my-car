@@ -328,6 +328,32 @@ class OBDService {
     );
   }
 
+  /// Clears every stored fault in one module of the car with this [vin].
+  ///
+  /// Unlike [clearDtcs], which only reaches the engine, this clears the
+  /// module the user is actually looking at — the airbag, ABS or body.
+  Future<CommandResult> clearModuleDtcs(
+    String? vin,
+    VehicleModule module,
+  ) async {
+    if (!_initialized) {
+      return const CommandResult(CommandStatus.unreachable);
+    }
+    final profile = VehicleProfile.forVin(vin);
+    if (profile == null || !profile.modules.containsKey(module)) {
+      return const CommandResult(CommandStatus.unsupported);
+    }
+    final result = await _withPollingPaused(
+      () => _adapter.clearModuleDtcs(profile, module),
+      const CommandResult(CommandStatus.unreachable),
+    );
+    OBDLog.instance.pin('Clear: ${module.name}', [
+      result.status.name,
+      ?result.detail,
+    ]);
+    return result;
+  }
+
   /// Reads the car's service data as raw bytes, and pins it to the
   /// diagnostic log. Empty when this maker has no known service read or
   /// nothing answered.

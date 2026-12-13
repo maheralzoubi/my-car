@@ -1829,6 +1829,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final langCode = Localizations.localeOf(ctx).languageCode;
     final isArabic = langCode == 'ar';
     final tone = state == LampState.crit ? KitTone.crit : KitTone.warn;
+    // Only a lamp whose own module we read can be cleared: mode 04 reaches
+    // the engine only, and clearing that instead would leave this light on.
+    final clearable = _clearableModule(label);
 
     showModalBottomSheet(
       context: ctx,
@@ -1902,11 +1905,82 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
               ),
+              if (clearable != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
+                  child: KitButton(
+                    label: ctx.tr('clear_module'),
+                    icon: Icons.delete_sweep_outlined,
+                    variant: KitButtonVariant.ghost,
+                    onPressed: () => _clearModule(ctx, label),
+                  ),
+                ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// The module a lamp's codes came from, when they came from one we
+  /// read. Null for the standard-OBD lamps, whose codes the engine holds.
+  VehicleModule? _clearableModule(String label) {
+    final module = _lampModules[label];
+    if (module == null) return null;
+    return (_modules[module]?.wasRead ?? false) ? module : null;
+  }
+
+  /// Clears one module's stored codes, after saying plainly what that
+  /// does and does not do, then re-reads the module so the screen shows
+  /// whether the fault came straight back.
+  Future<void> _clearModule(BuildContext sheetCtx, String label) async {
+    final module = _clearableModule(label);
+    if (module == null) return;
+    final confirmed = await showDialog<bool>(
+      context: sheetCtx,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogCtx.tr('clear_module_title'),
+          style: AppTextStyles.title,
+        ),
+        content: Text(
+          dialogCtx.tr('clear_module_body'),
+          style: AppTextStyles.caption,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(dialogCtx.tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(dialogCtx.tr('clear_module')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final result = await OBDService.instance.clearModuleDtcs(_vin, module);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            result.ok
+                ? context.tr('clear_module_done')
+                : [
+                    context.tr('clear_module_failed'),
+                    ?result.detail,
+                  ].join('\n\n'),
+          ),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    // The module is the truth: read it again rather than assume the
+    // codes are gone.
+    if (result.ok) await _scanModules();
   }
 
   /// Line icon for a warning-light family (DTC sheet header).
