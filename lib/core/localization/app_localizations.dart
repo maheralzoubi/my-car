@@ -141,6 +141,17 @@ class AppLocalizations {
       'warning_lights': 'Warning Lights',
       'dash_lamp_na': 'N/A',
       'clear_module': 'Clear these codes',
+      'register_battery': 'Register a new battery',
+      'register_battery_title': 'Register a new battery?',
+      'register_battery_body':
+          'Send this only after the battery has actually been replaced. It '
+          'tells the car to charge as though the battery were new, so '
+          'sending it with the old one still fitted makes the charging '
+          'worse, not better.',
+      'register_battery_done': 'The car registered the new battery.',
+      'register_battery_failed': 'The car did not register it.',
+      'register_battery_unsupported':
+          'Registering a battery is not available for this car.',
       'clear_module_title': 'Clear the stored codes?',
       'clear_module_body':
           'This erases the codes from the module. It does not repair '
@@ -1052,6 +1063,16 @@ class AppLocalizations {
       'warning_lights': 'أضواء التحذير',
       'dash_lamp_na': 'غير متاح',
       'clear_module': 'مسح هذه الأكواد',
+      'register_battery': 'تسجيل بطارية جديدة',
+      'register_battery_title': 'تسجيل بطارية جديدة؟',
+      'register_battery_body':
+          'أرسل هذا بعد تغيير البطارية فعلياً فقط. فهو يُخبر السيارة أن '
+          'تشحن وكأن البطارية جديدة، فإرساله والبطارية القديمة ما زالت '
+          'مركّبة يجعل الشحن أسوأ لا أفضل.',
+      'register_battery_done': 'سجّلت السيارة البطارية الجديدة.',
+      'register_battery_failed': 'لم تسجّلها السيارة.',
+      'register_battery_unsupported':
+          'تسجيل البطارية غير متاح لهذه السيارة.',
       'clear_module_title': 'مسح الأكواد المخزّنة؟',
       'clear_module_body':
           'هذا يمسح الأكواد من الوحدة، ولا يُصلح شيئاً: إن كان العطل ما زال '

@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/services/maintenance_service.dart';
+import 'package:mycar/core/services/obd_service.dart';
 import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/maintenanceScreen/maintenance_screen.dart';
 
+import '../helpers/fake_obd_adapter.dart';
 import 'helpers/screen_harness.dart';
 
 const _itemsKey = 'maintenance_v1';
@@ -79,6 +81,79 @@ List<KitTone> _barTones(WidgetTester tester) => tester
 void main() {
   setUpAll(loadAppFonts);
   setUp(() => _seed());
+
+  group('battery registration', () {
+    late FakeOBDAdapter fake;
+
+    setUp(() {
+      fake = FakeOBDAdapter();
+      OBDService.setTestAdapter(fake);
+    });
+    // Only this group connects, so it has to hand the service back
+    // disconnected: left initialized, its polling timer outlives the
+    // widget tree and every later test in this file fails on it.
+    tearDown(() async {
+      await OBDService.instance.disconnect();
+      fake.dispose();
+    });
+
+    Future<void> connect({String? vin}) async {
+      fake.vinToReturn = vin;
+      await OBDService.instance.initialize(MockBluetoothDevice());
+    }
+
+    testWidgets('no button without a car on the other end', (tester) async {
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(tr('register_battery')), findsNothing);
+    });
+
+    testWidgets('no button for a maker with no routine for it', (
+      tester,
+    ) async {
+      await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(tr('register_battery')), findsNothing);
+    });
+
+    testWidgets('a BMW gets the button, and it warns before sending', (
+      tester,
+    ) async {
+      await connect(vin: 'WBALW7C54BC123456');
+      fake.actionResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      final button = find.widgetWithText(
+        KitButton,
+        tr('register_battery'),
+      );
+      expect(button, findsOneWidget);
+
+      tester.widget<KitButton>(button).onPressed!();
+      await tester.pump(const Duration(seconds: 1));
+
+      // Sending it with the old battery still fitted is harmful and the
+      // car cannot tell: the warning is the only guard there is.
+      expect(find.text(tr('register_battery_title')), findsOneWidget);
+      expect(fake.actionsRun, isEmpty);
+
+      await tester.tap(find.widgetWithText(TextButton, tr('cancel')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(fake.actionsRun, isEmpty);
+
+      tester.widget<KitButton>(button).onPressed!();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(
+        find.widgetWithText(TextButton, tr('register_battery')),
+      );
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.actionsRun, [CarAction.registerBattery]);
+      await tester.pump(const Duration(seconds: 9));
+    });
+  });
 
   group('rendering', () {
     for (final locale in [en, ar]) {

@@ -968,6 +968,82 @@ void main() {
     });
   });
 
+  group('battery registration', () {
+    test('sends the argless routine to the engine controller', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '6F1/12': SimModule('612', {'3101F030': '71 01 F0 30'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.runAction(
+            VehicleProfile.bmw,
+            CarAction.registerBattery,
+          ),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['3101F030'],
+        );
+        // The DME, not the body module.
+        expect(rig.commandsAfter(skip), contains('ATCEA12'));
+      });
+    });
+
+    test('a refusal is reported, never as a registration', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '6F1/12': SimModule('612', {'3101F030': '7F 31 22'}),
+        },
+      );
+      sim(car, (rig) {
+        final r = rig.drive(
+          rig.adapter.runAction(
+            VehicleProfile.bmw,
+            CarAction.registerBattery,
+          ),
+        );
+        expect(r.status, CommandStatus.refused);
+        expect(r.ok, isFalse);
+        expect(r.detail, '6F1/12 → 7F 31 22 conditionsNotCorrect');
+      });
+    });
+
+    test('a maker without the routine is unsupported and sends nothing', () {
+      for (final profile in [
+        VehicleProfile.toyota,
+        VehicleProfile.nissan,
+        VehicleProfile.vag,
+      ]) {
+        sim(toyota(), (rig) {
+          final skip = rig.elm.commands.length;
+          final r = rig.drive(
+            rig.adapter.runAction(profile, CarAction.registerBattery),
+          );
+          expect(r.status, CommandStatus.unsupported, reason: profile.id);
+          expect(rig.commandsAfter(skip), isEmpty, reason: profile.id);
+        });
+      }
+    });
+
+    test('it is a service job, so it is not a comfort control', () {
+      expect(CarAction.registerBattery.isComfort, isFalse);
+      // Everything else is, so the smart key grid keeps all of them.
+      for (final a in CarAction.values) {
+        if (a != CarAction.registerBattery) {
+          expect(a.isComfort, isTrue, reason: a.name);
+        }
+      }
+    });
+  });
+
   group('Nissan', () {
     SimCar nissanCar(Map<String, SimModule> modules) => SimCar(
       protocol: '6',

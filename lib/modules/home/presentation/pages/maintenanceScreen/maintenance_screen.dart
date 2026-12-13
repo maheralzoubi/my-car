@@ -4,6 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/services/maintenance_service.dart';
+import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
 
@@ -18,12 +19,93 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
   final _svc = MaintenanceService.instance;
   bool _loading = true;
 
+  /// VIN of the connected car, for the maker-specific service jobs below.
+  String? _vin;
+
+  /// Whether this car's maker has a battery-registration routine we know.
+  bool _canRegisterBattery = false;
+
+  /// A service job is in flight.
+  bool _busy = false;
+
   @override
   void initState() {
     super.initState();
     _svc.load().then((_) {
       if (mounted) setState(() => _loading = false);
     });
+    _loadCar();
+  }
+
+  /// Reads the VIN once, to decide which service jobs this car supports.
+  Future<void> _loadCar() async {
+    if (!OBDService.instance.isInitialized) return;
+    final vin = await OBDService.instance.getVin();
+    if (!mounted) return;
+    setState(() {
+      _vin = vin;
+      _canRegisterBattery = OBDService.instance
+          .availableActions(vin)
+          .contains(CarAction.registerBattery);
+    });
+  }
+
+  /// Tells the car a new battery is fitted. Asks first: sent with the old
+  /// battery still in the car it makes the charging worse, and nothing in
+  /// the result would reveal that — the module accepts it either way.
+  Future<void> _registerBattery() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogCtx.tr('register_battery_title'),
+          style: AppTextStyles.title,
+        ),
+        content: Text(
+          dialogCtx.tr('register_battery_body'),
+          style: AppTextStyles.caption,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(dialogCtx.tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(dialogCtx.tr('register_battery')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    final result = await OBDService.instance.runAction(
+      _vin,
+      CarAction.registerBattery,
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            switch (result.status) {
+              CommandStatus.done => context.tr('register_battery_done'),
+              CommandStatus.unsupported => context.tr(
+                'register_battery_unsupported',
+              ),
+              _ => [
+                context.tr('register_battery_failed'),
+                ?result.detail,
+              ].join('\n\n'),
+            },
+          ),
+          duration: const Duration(seconds: 8),
+        ),
+      );
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -47,6 +129,19 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                 )
               else ...[
                 _buildMileageCard(),
+                // Only where the maker has a routine for it and the car is
+                // on the other end: a button that cannot work is worse
+                // than no button on a service screen.
+                if (_canRegisterBattery)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16.w, 10.h, 16.w, 0),
+                    child: KitButton(
+                      label: context.tr('register_battery'),
+                      icon: Icons.battery_charging_full_rounded,
+                      variant: KitButtonVariant.ghost,
+                      onPressed: _busy ? null : _registerBattery,
+                    ),
+                  ),
                 Expanded(
                   child: ListView.separated(
                     padding: EdgeInsets.fromLTRB(16.w, 10.h, 16.w, 20.h),

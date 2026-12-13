@@ -388,7 +388,16 @@ class FakeElm327 {
       if (cmd == '1001') _openSessions.remove(key);
     }
     if (ext == null) {
-      return losesConsecutiveFrames && answer.contains('0:')
+      // A module off the standard pairing (reply on request + 8) only
+      // sends its consecutive frames to a flow-control frame addressed to
+      // it, which the ELM sends on its own for the standard pairing only.
+      final standard =
+          int.parse(module.responseId, radix: 16) ==
+          int.parse(header, radix: 16) + 8;
+      final fcReaches =
+          standard ||
+          (fcUser && fcHeader == header && fcData == '300000');
+      return (losesConsecutiveFrames || !fcReaches) && answer.contains('0:')
           ? answer.split('\n').take(2).join('\n')
           : answer;
     }

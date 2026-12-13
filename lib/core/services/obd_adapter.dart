@@ -1371,13 +1371,60 @@ class ProductionOBDAdapter implements OBDAdapter {
   @override
   Future<List<ModuleScanResult>> scanModules(VehicleProfile profile) async {
     final results = <ModuleScanResult>[];
+    final fb = profile.dtcFallback;
     await _withModules((request) async {
-      for (final e in profile.modules.entries) {
-        final payloads = await request(e.value, Uds.readDtcsRequest);
-        if (payloads == null) return; // adapter can't address modules
+      // The maker's own fault read on one module: the codes, a refusal, or
+      // null when it is not that answer at all.
+      ModuleScanResult? fallbackResult(
+        VehicleModule module,
+        ModuleAddress address,
+        List<String> kwp,
+      ) {
+        if (kwp.any((p) => fb!.parse(p) != null)) {
+          final codes = kwp.map(fb!.parse).nonNulls.expand((c) => c);
+          return ModuleScanResult(
+            module,
+            ModuleScanStatus.read,
+            codes.toSet().toList(),
+          );
+        }
+        final kwpNrc = kwp
+            .map((p) => Uds.negativeCode(p, fb!.service))
+            .nonNulls
+            .firstOrNull;
+        if (kwpNrc == null) return null;
+        return ModuleScanResult(
+          module,
+          ModuleScanStatus.refused,
+          const [],
+          _moduleDetail(address, kwp, kwpNrc, fb!.service),
+        );
+      }
+
+      // One module at one address; null when the adapter cannot address
+      // modules at all.
+      Future<ModuleScanResult?> scanOne(
+        VehicleModule module,
+        ModuleAddress address,
+      ) async {
+        // A maker whose modules are all KWP: ask its way straight away.
+        if (fb != null && fb.primary) {
+          final kwp = await request(address, fb.read);
+          if (kwp == null) return null;
+          return fallbackResult(module, address, kwp) ??
+              ModuleScanResult(
+                module,
+                ModuleScanStatus.noReply,
+                const [],
+                _moduleDetail(address, kwp, null, fb.service),
+              );
+        }
+
+        final payloads = await request(address, Uds.readDtcsRequest);
+        if (payloads == null) return null; // adapter can't address modules
         var result = _moduleDtcs(
-          e.key,
-          e.value,
+          module,
+          address,
           payloads,
           raw: profile.rawDtcs,
         );
@@ -1397,47 +1444,23 @@ class ProductionOBDAdapter implements OBDAdapter {
 
         // The module does not have service 0x19 at all — a session will
         // not conjure one up. Ask the way this maker's older modules do.
-        if (noSuchService && profile.dtcFallback != null) {
-          final kwp = await request(e.value, Uds.kwpReadDtcsRequest);
-          if (kwp == null) return;
-          final codes = kwp
-              .map(Uds.parseKwpDtcs)
-              .nonNulls
-              .expand((c) => c)
-              .toList();
-          if (kwp.any((p) => Uds.parseKwpDtcs(p) != null)) {
-            result = ModuleScanResult(
-              e.key,
-              ModuleScanStatus.read,
-              codes.toSet().toList(),
-            );
-          } else {
-            final kwpNrc = kwp
-                .map((p) => Uds.negativeCode(p, 0x13))
-                .nonNulls
-                .firstOrNull;
-            // It refused this way too: report the second answer, which is
-            // the more specific one. If it said nothing at all, keep the
-            // first — the module is demonstrably there and refusing, and
-            // calling that "no reply" would point at the wrong problem.
-            if (kwpNrc != null) {
-              result = ModuleScanResult(
-                e.key,
-                ModuleScanStatus.refused,
-                const [],
-                _moduleDetail(e.value, kwp, kwpNrc, 0x13),
-              );
-            }
-          }
+        if (noSuchService && fb != null) {
+          final kwp = await request(address, fb.read);
+          if (kwp == null) return null;
+          // If it refused this way too, the second answer is the more
+          // specific one. If it said nothing at all, keep the first — the
+          // module is demonstrably there and refusing, and calling that
+          // "no reply" would point at the wrong problem.
+          result = fallbackResult(module, address, kwp) ?? result;
         } else if (result.status == ModuleScanStatus.refused) {
-          final opened = await request(e.value, Uds.extendedSessionRequest);
-          if (opened == null) return;
+          final opened = await request(address, Uds.extendedSessionRequest);
+          if (opened == null) return null;
           if (opened.any(Uds.openedExtendedSession)) {
-            final retry = await request(e.value, Uds.readDtcsRequest);
-            if (retry == null) return;
+            final retry = await request(address, Uds.readDtcsRequest);
+            if (retry == null) return null;
             final second = _moduleDtcs(
-              e.key,
-              e.value,
+              module,
+              address,
               retry,
               raw: profile.rawDtcs,
             );
@@ -1447,12 +1470,24 @@ class ProductionOBDAdapter implements OBDAdapter {
             // The session also lapses on its own (no TesterPresent keeps
             // it alive), but don't rely on the S3 timer; a failure here
             // surfaces on the next module's request.
-            await request(e.value, Uds.defaultSessionRequest);
+            await request(address, Uds.defaultSessionRequest);
           } else {
-            _log.event('${e.key.name}: extended session refused');
+            _log.event('${module.name}: extended session refused');
           }
         }
-        results.add(result);
+        return result;
+      }
+
+      for (final e in profile.modules.entries) {
+        // A module some generations keep elsewhere: the next address is
+        // only worth its timeout when this one said nothing at all.
+        ModuleScanResult? result;
+        for (final address in [e.value, ...?profile.alternates[e.key]]) {
+          result = await scanOne(e.key, address);
+          if (result == null) return; // adapter can't address modules
+          if (result.status != ModuleScanStatus.noReply) break;
+        }
+        results.add(result!);
       }
     }, openSession: profile.moduleSession);
     return results;
@@ -1544,6 +1579,8 @@ class ProductionOBDAdapter implements OBDAdapter {
         var redirected = false;
         var extended = false; // the ELM is in extended addressing now
         var extendedTried = false;
+        // User flow control is on for a normally-addressed module.
+        var customFc = false;
         var usable = true;
         Future<List<String>?> request(ModuleAddress a, String hex) async {
           if (!usable || !_connected) return null;
@@ -1580,6 +1617,38 @@ class ProductionOBDAdapter implements OBDAdapter {
             }
           }
           extended = ext != null;
+          if (extended) customFc = false; // the setup above set its own
+
+          // The ELM327's automatic flow control only knows the standard
+          // pairing (reply on request + 8, e.g. 7E0/7E8). A module that
+          // answers anywhere else — Mitsubishi's 784/785, Nissan's +0x20,
+          // VW's +0x6A — would send its first frame and then wait forever
+          // for a flow-control frame addressed to it: a fault list longer
+          // than one frame is lost. Tell the ELM where to send it. Not
+          // fatal when a clone lacks the commands: single-frame answers
+          // still get through, which is better than giving up on modules.
+          if (!extended) {
+            final needed = a.response != a.request + 8;
+            if (needed) {
+              for (final cmd in [
+                'ATFCSH${a.requestHex}',
+                'ATFCSD300000',
+                'ATFCSM1',
+              ]) {
+                if (!_isOk(await _sendNow(cmd, 1500))) {
+                  _log.event(
+                    '$cmd rejected: a long answer from ${a.requestHex} '
+                    'may be cut short',
+                  );
+                  break;
+                }
+              }
+              customFc = true;
+            } else if (customFc) {
+              await _sendNow('ATFCSM0', 1500);
+              customFc = false;
+            }
+          }
           // Some makers' modules answer nothing until a session is open
           // (Nissan's `10 C0`). Open it for every request rather than once:
           // it is a single frame, and the session lapses on its own if the
@@ -1606,6 +1675,8 @@ class ProductionOBDAdapter implements OBDAdapter {
               await _sendNow('ATH0', 1500);
               await _sendNow('ATFCSM0', 1500);
               await _sendNow('ATCEA', 1500);
+            } else if (customFc) {
+              await _sendNow('ATFCSM0', 1500);
             }
             await _sendNow('ATAR', 1500);
             final sh = await _sendNow('ATSH7DF', 1500);
@@ -1782,22 +1853,29 @@ class ProductionOBDAdapter implements OBDAdapter {
       return const CommandResult(CommandStatus.unreachable);
     }
 
+    // A maker whose modules are KWP clears with its own group format.
+    final clear = profile.dtcFallback?.clear ?? Uds.clearDtcsRequest;
     var result = const CommandResult(CommandStatus.unreachable);
     await _withModules((request) async {
-      final payloads = await request(address, Uds.clearDtcsRequest);
-      if (payloads == null) return;
-      if (payloads.any(Uds.clearedDtcs)) {
-        result = const CommandResult(CommandStatus.done);
-        return;
+      // Wherever the scan found it: a silent address moves on to the
+      // module's other known addresses, as [scanModules] does.
+      for (final at in [address, ...?profile.alternates[module]]) {
+        final payloads = await request(at, clear);
+        if (payloads == null) return;
+        if (payloads.any(Uds.clearedDtcs)) {
+          result = const CommandResult(CommandStatus.done);
+          return;
+        }
+        final nrc = payloads
+            .map((p) => Uds.negativeCode(p, 0x14))
+            .nonNulls
+            .firstOrNull;
+        result = CommandResult(
+          nrc != null ? CommandStatus.refused : CommandStatus.noReply,
+          _moduleDetail(at, payloads, nrc, 0x14),
+        );
+        if (nrc != null) return;
       }
-      final nrc = payloads
-          .map((p) => Uds.negativeCode(p, 0x14))
-          .nonNulls
-          .firstOrNull;
-      result = CommandResult(
-        nrc != null ? CommandStatus.refused : CommandStatus.noReply,
-        _moduleDetail(address, payloads, nrc, 0x14),
-      );
     }, openSession: profile.moduleSession);
     return result;
   }

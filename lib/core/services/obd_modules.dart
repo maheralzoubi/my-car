@@ -332,6 +332,18 @@ enum CarAction {
   /// Puts the parking heater back into normal operation, which is how its
   /// test run is ended.
   parkingHeaterOff,
+
+  /// Tells the car a new battery has been fitted, so it charges to the new
+  /// one's state rather than the old one's.
+  ///
+  /// A service job, not a comfort control: it belongs with maintenance and
+  /// is deliberately kept off the smart key screen.
+  registerBattery;
+
+  /// Whether this is one of the comfort controls the smart key screen
+  /// offers. False for service jobs, which have their own place and their
+  /// own warnings.
+  bool get isComfort => this != CarAction.registerBattery;
 }
 
 /// Where a maker reports the state of every door lock in one read, and how
@@ -403,17 +415,62 @@ enum DoorLock {
 /// A second way of reading faults, for makers whose modules do not all
 /// speak UDS service 0x19.
 ///
-/// Tried only when 0x19 comes back as serviceNotSupported, never instead:
-/// the same car has modules of both kinds, so neither can be assumed.
+/// Tried when 0x19 comes back as serviceNotSupported — or, for a maker
+/// whose non-engine modules are all KWP ([primary]), sent in its place.
 enum DtcFallback {
   /// Toyota's KWP-on-CAN modules: `13 80` answered with `53 <count>` and
   /// **two-byte** codes, with no status byte and no availability mask.
   ///
   /// This is not a legacy-car concern. On a 2023 RAV4 the engine, brakes
   /// and cluster are UDS while the **airbag, steering and body modules are
-  /// KWP** — the split is per module, not per model year. Without this
-  /// fallback a healthy Toyota airbag reads as refused.
-  toyotaKwp,
+  /// KWP** — the split is per module, not per model year, so 0x19 is
+  /// still asked first. Without this a healthy Toyota airbag reads as
+  /// refused.
+  toyotaKwp(read: Uds.kwpReadDtcsRequest, service: 0x13),
+
+  /// Mitsubishi: every module but the engine and gearbox is KWP and
+  /// answers `18 00 FF 00` (readDiagnosticTroubleCodesByStatus, all
+  /// groups) with `58 <count>` and **three-byte** records — two-byte code
+  /// plus status — inside the `10 92` session. Cleared with `14 FF 00`
+  /// (group FF00 = all); the UDS `14 FF FF FF` is a byte too long for it.
+  ///
+  /// From MPS-Android, an ELM327 diagnostics app for the Pajero Sport,
+  /// Pajero, Triton, Outlander, Eclipse Cross and Xpander, which sends
+  /// only this to those modules — never 0x19.
+  mitsubishiKwp(
+    read: '1800FF00',
+    service: 0x18,
+    primary: true,
+    clear: '14FF00',
+  );
+
+  const DtcFallback({
+    required this.read,
+    required this.service,
+    this.primary = false,
+    this.clear,
+  });
+
+  /// The request that reads every stored fault.
+  final String read;
+
+  /// Its service byte, for reading a refusal (`7F <service> <code>`).
+  final int service;
+
+  /// Sent instead of 0x19 rather than after it: on this maker 0x19 would
+  /// only cost every module a refusal first.
+  final bool primary;
+
+  /// The request that clears every fault, when it differs from UDS
+  /// [Uds.clearDtcsRequest].
+  final String? clear;
+
+  /// The codes in [payload], or null when it is not this answer (or a
+  /// cut-off one).
+  List<String>? parse(String payload) => switch (this) {
+    toyotaKwp => Uds.parseKwpDtcs(payload),
+    mitsubishiKwp => Uds.parseKwpStatusDtcs(payload),
+  };
 }
 
 /// Where a maker keeps its service / maintenance data, and what to read.
@@ -536,6 +593,7 @@ class VehicleProfile {
     this.dtcFallback,
     this.moduleSession,
     this.actions = const {},
+    this.alternates = const {},
   });
 
   /// This maker's diagnostic lock / unlock command, when one is known.
@@ -562,6 +620,12 @@ class VehicleProfile {
   /// and Toyota need none — for them the extended session is an escalation
   /// after a refusal, which is a different thing.
   final String? moduleSession;
+
+  /// Other addresses a module has had on this maker's cars, asked in
+  /// order only when the one in [modules] answers nothing at all — for a
+  /// maker that moved a module between generations. Each costs a timeout
+  /// on a car that has neither, so only addresses with a source go here.
+  final Map<VehicleModule, List<ModuleAddress>> alternates;
 
   /// What to send for each [CarAction] this maker can do, in order. An
   /// action missing from the map is one this car cannot be asked to do.
@@ -822,6 +886,18 @@ class VehicleProfile {
     // parking-heater pair — `SHZH_TESTLAUF` runs it, and
     // `SHZH_NORMALBETRIEB` is how that run is ended.
     CarAction.mirrorSelfTest: [ModuleCommand.routine(_frm, 0xA322, [])],
+
+    // `STEUERN_BATTERIETAUSCH_REGISTRIEREN` on the engine controller,
+    // from BMW's own description of the N55's ME17.2.4: an argless
+    // routine, `UDS $31 01 F030 Batterietausch registrieren`.
+    //
+    // Registering tells the car its battery is new, so the charging
+    // strategy starts again from a full-capacity assumption. Running it
+    // without having actually changed the battery is not harmless: the
+    // car then charges an aged battery as though it were new.
+    CarAction.registerBattery: [
+      ModuleCommand.routine(ModuleAddress.bmw(0x12), 0xF030, []),
+    ],
     CarAction.parkingHeaterOn: [ModuleCommand.routine(_ihka, 0xA880, [])],
     CarAction.parkingHeaterOff: [ModuleCommand.routine(_ihka, 0xA11A, [])],
   };
@@ -857,7 +933,40 @@ class VehicleProfile {
     serviceData: ServiceData.vagCluster,
   );
 
-  static const all = [toyota, hyundaiKia, ford, nissan, bmw, vag];
+  /// Mitsubishi (CAN, 2008+). Every module but the engine and gearbox is
+  /// KWP inside the `10 92` session ([DtcFallback.mitsubishiKwp]), and
+  /// answers off the standard +8 pairing — so the adapter sets the
+  /// flow-control address itself, or a fault list longer than one frame
+  /// would be lost.
+  ///
+  /// Addresses from MPS-Android's module table. ABS/ASC 784/785 is the
+  /// same everywhere (also seen in an i-MiEV capture); the body and airbag
+  /// moved with the generation, so the newer one is asked first and the
+  /// older one only if that stays silent ([alternates]): ETACS 620/504 on
+  /// the Pajero Sport KS (2015+), 7A0/7A1 on the KH; SRS 6E0/51C on the
+  /// KS, 78C/78D on the Pajero IV. "Steering" is the steering-angle sensor
+  /// (622/484): the Pajero Sport has hydraulic steering, and no source
+  /// gives an EPS address for a Mitsubishi sold here. None of this has been
+  /// checked on a car through this app.
+  static const mitsubishi = VehicleProfile(
+    id: 'mitsubishi',
+    brands: ['mitsubishi'],
+    moduleSession: '1092',
+    dtcFallback: DtcFallback.mitsubishiKwp,
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x784, 0x785),
+      VehicleModule.airbag: ModuleAddress(0x6E0, 0x51C),
+      VehicleModule.steering: ModuleAddress(0x622, 0x484),
+      VehicleModule.body: ModuleAddress(0x620, 0x504),
+      VehicleModule.cluster: ModuleAddress(0x6A0, 0x514),
+    },
+    alternates: {
+      VehicleModule.airbag: [ModuleAddress(0x78C, 0x78D)],
+      VehicleModule.body: [ModuleAddress(0x7A0, 0x7A1)],
+    },
+  );
+
+  static const all = [toyota, hyundaiKia, ford, nissan, bmw, vag, mitsubishi];
 
   /// The profile for the car with this [vin], or null when the maker is
   /// unknown or has no profile yet.
@@ -975,6 +1084,37 @@ abstract final class Uds {
       if (!codes.contains(code)) codes.add(code);
     }
     return codes;
+  }
+
+  /// Parses a KWP `58 <count>` answer (Mitsubishi): three-byte records,
+  /// two-byte code then status. A status with bit 6 set (MPS-Android's
+  /// 0xE0, "current") is a fault present now; anything else (its 0x20) is
+  /// stored but not present at the moment, reported as pending (`~`).
+  /// Null when [payload] is not that response, or when it carries fewer
+  /// records than it promised — a cut-off answer must never read as "no
+  /// faults".
+  static List<String>? parseKwpStatusDtcs(String payload) {
+    final hex = payload.toUpperCase();
+    if (!hex.startsWith('58') || hex.length < 4) return null;
+    final count = int.parse(hex.substring(2, 4), radix: 16);
+    final body = hex.substring(4);
+    // Trailing padding beyond the promised records is ignored.
+    if (body.length < count * 6) return null;
+    final present = <String>{};
+    final order = <String>[];
+    for (var i = 0; i < count * 6; i += 6) {
+      final b1 = int.parse(body.substring(i, i + 2), radix: 16);
+      final b2 = int.parse(body.substring(i + 2, i + 4), radix: 16);
+      final status = int.parse(body.substring(i + 4, i + 6), radix: 16);
+      if (b1 == 0 && b2 == 0) continue;
+      final code =
+          '${'PCBU'[(b1 >> 6) & 3]}'
+          '${(b1 & 0x3F).toRadixString(16).toUpperCase().padLeft(2, '0')}'
+          '${b2.toRadixString(16).toUpperCase().padLeft(2, '0')}';
+      if (!order.contains(code)) order.add(code);
+      if (status & 0x40 != 0) present.add(code);
+    }
+    return [for (final c in order) present.contains(c) ? c : '~$c'];
   }
 
   static const _confirmed = 0x08;

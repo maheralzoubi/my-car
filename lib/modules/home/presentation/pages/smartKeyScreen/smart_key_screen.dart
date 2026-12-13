@@ -574,9 +574,13 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     // With no adapter there is nothing to ask, so the screen shows them
     // all as a demo — the same way the lock controls still move — and a
     // tap says to connect one.
-    final offered = OBDService.instance.isInitialized
-        ? _actions
-        : CarAction.values.toSet();
+    final offered = (OBDService.instance.isInitialized
+            ? _actions
+            : CarAction.values.toSet())
+        // Service jobs (registering a new battery) live with maintenance,
+        // not among the comfort controls.
+        .where((a) => a.isComfort)
+        .toSet();
     final tiles = <Widget>[
       for (final action in CarAction.values)
         if (offered.contains(action))
