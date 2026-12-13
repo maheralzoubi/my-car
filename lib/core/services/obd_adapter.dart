@@ -1454,7 +1454,7 @@ class ProductionOBDAdapter implements OBDAdapter {
         }
         results.add(result);
       }
-    });
+    }, openSession: profile.moduleSession);
     return results;
   }
 
@@ -1479,8 +1479,11 @@ class ProductionOBDAdapter implements OBDAdapter {
     Future<void> Function(
       Future<List<String>?> Function(ModuleAddress address, String hex) request,
     )
-    body,
-  ) async {
+    body, {
+    /// A DiagnosticSessionControl request to open before each one, for
+    /// makers whose modules stay silent without it.
+    String? openSession,
+  }) async {
     if (!_connected) return;
     _moduleSession = true;
     try {
@@ -1494,7 +1497,7 @@ class ProductionOBDAdapter implements OBDAdapter {
         // Kept apart in the log: polling would push it out within a minute.
         _log.startCapture();
         try {
-          await _runModules(body);
+          await _runModules(body, openSession);
         } finally {
           _log.pinCapture('Module session (raw)');
         }
@@ -1511,6 +1514,7 @@ class ProductionOBDAdapter implements OBDAdapter {
       Future<List<String>?> Function(ModuleAddress address, String hex) request,
     )
     body,
+    String? session,
   ) async {
     {
       {
@@ -1576,9 +1580,19 @@ class ProductionOBDAdapter implements OBDAdapter {
             }
           }
           extended = ext != null;
+          // Some makers' modules answer nothing until a session is open
+          // (Nissan's `10 C0`). Open it for every request rather than once:
+          // it is a single frame, and the session lapses on its own if the
+          // scan pauses between modules.
+          if (session != null && hex != session) {
+            final opened = await _sendNow(session, 2000);
+            if (!_lines(opened).any((l) => l.startsWith('5'))) {
+              _log.event('$session not accepted by ${a.requestHex}');
+            }
+          }
           final reply = await _sendNow(hex, 4000);
           return ext != null
-              ? _extendedPayloads(reply, a.responseHex)
+              ? _extendedPayloads(reply, a.responseHex, a.replyHex!)
               : [for (final (m, _) in _messages(reply, completeOnly: true)) m];
         }
 
@@ -1618,15 +1632,22 @@ class ProductionOBDAdapter implements OBDAdapter {
       _lines(response).isNotEmpty && _lines(response).last == 'OK';
 
   /// Reassembles a headers-on, extended-addressing reply: every line is one
-  /// raw CAN frame "ID + tester address (F1) + ISO-TP PCI + data", e.g.
+  /// raw CAN frame "ID + address byte + ISO-TP PCI + data", e.g. on a BMW
+  /// (address byte = the tester, F1):
   ///   629 F1 10 0B 59 02 FF 48 0A      first frame, 0x00B bytes in all
   ///   629 F1 21 12 2F D3 5B FF 04      consecutive frame 1
   ///   601 F1 03 59 02 FF               single frame, 3 bytes
-  /// Only frames from [responseId] count, and only messages whose declared
-  /// length was received in full are returned.
-  static List<String> _extendedPayloads(String reply, String responseId) {
+  /// and on a Toyota body ECU (address byte = the module itself, 40):
+  ///   758 40 02 70 11
+  /// Only frames from [responseId] leading with [replyAddress] count, and
+  /// only messages whose declared length was received in full are returned.
+  static List<String> _extendedPayloads(
+    String reply,
+    String responseId,
+    String replyAddress,
+  ) {
     final out = <String>[];
-    final head = '${responseId.toUpperCase()}F1';
+    final head = '${responseId.toUpperCase()}${replyAddress.toUpperCase()}';
     StringBuffer? long;
     var longLength = 0;
     var next = 1;
@@ -1737,7 +1758,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     await _withModules((request) async {
       final outcome = await _writeModule(request, cl.write(lock: lock));
       if (outcome != null) result = outcome;
-    });
+    }, openSession: profile.moduleSession);
     return result;
   }
 
@@ -1777,7 +1798,7 @@ class ProductionOBDAdapter implements OBDAdapter {
         nrc != null ? CommandStatus.refused : CommandStatus.noReply,
         _moduleDetail(address, payloads, nrc, 0x14),
       );
-    });
+    }, openSession: profile.moduleSession);
     return result;
   }
 
@@ -1801,7 +1822,7 @@ class ProductionOBDAdapter implements OBDAdapter {
           }
         }
       }
-    });
+    }, openSession: profile.moduleSession);
     return out;
   }
 
@@ -1828,7 +1849,7 @@ class ProductionOBDAdapter implements OBDAdapter {
         result = outcome;
         if (!outcome.ok) return;
       }
-    });
+    }, openSession: profile.moduleSession);
     return result;
   }
 

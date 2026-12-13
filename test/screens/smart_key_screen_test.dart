@@ -34,8 +34,8 @@ void main() {
   tearDown(() => fake.dispose());
 
   group('central locking', () {
-    // A BMW VIN: WBA… decodes to BMW, the one maker with a known locking
-    // command so far.
+    // A BMW VIN: WBA… decodes to BMW, the one maker with a locking
+    // command confirmed on a real car.
     const bmwVin = 'WBALW7C54BC123456';
 
     Future<void> connect({String? vin = bmwVin}) async {
@@ -204,9 +204,53 @@ void main() {
       expect(find.text('Climate'), findsOneWidget);
     });
 
+    testWidgets('an unverified command (Toyota) asks first; cancelling '
+        'sends nothing', (tester) async {
+      await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
+      fake.lockResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Live'), findsOneWidget);
+      await tester.tap(find.text('Unlock'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Not yet confirmed on this car'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.lockCommands, isEmpty);
+    });
+
+    testWidgets('an unverified command, once accepted, is sent and the '
+        'driver is told to check the doors — asked only once', (tester) async {
+      await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
+      fake.lockResult = const CommandResult(CommandStatus.done);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Unlock'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Send'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(fake.lockCommands, [false]);
+      expect(
+        find.textContaining('Check the doors yourself', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 9));
+
+      await tester.tap(find.text('Lock'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Not yet confirmed on this car'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(fake.lockCommands, [false, true]);
+      await tester.pump(const Duration(seconds: 9));
+    });
+
     testWidgets('a maker with no locking command stays a demo and sends '
         'nothing', (tester) async {
-      await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
+      await connect(vin: 'KMHDH4AE5DU123456'); // Hyundai
       await _pump(tester);
       await tester.pump(const Duration(seconds: 1));
 

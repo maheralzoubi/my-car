@@ -36,6 +36,14 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
   /// This car's maker has a locking command we know how to send.
   bool _canActuate = false;
 
+  /// That command has locked a real car of this maker through the app.
+  /// When it has not, the driver is asked once before the first command
+  /// and told to check the doors after each one.
+  bool _lockVerified = false;
+
+  /// The driver accepted an unverified locking command on this visit.
+  bool _unverifiedAccepted = false;
+
   /// The manufacturer actions this car can actually be asked to do. Empty
   /// without a link, so the screen never offers a button that does
   /// nothing.
@@ -76,7 +84,9 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     if (!mounted) return;
     setState(() {
       _vin = vin;
-      _canActuate = VehicleProfile.forVin(vin)?.centralLocking != null;
+      final locking = VehicleProfile.forVin(vin)?.centralLocking;
+      _canActuate = locking != null;
+      _lockVerified = locking?.verified ?? false;
       _actions = OBDService.instance.availableActions(vin);
     });
     await _refreshLocks();
@@ -128,6 +138,15 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
       );
       return;
     }
+    // A command that comes from published sources only may be refused —
+    // or do something else — on this model: say so before the first one.
+    if (!_lockVerified && !_unverifiedAccepted) {
+      if (!await _confirm('lock_unverified_title', 'lock_unverified_body')) {
+        return;
+      }
+      if (!mounted) return;
+      _unverifiedAccepted = true;
+    }
     setState(() => _busy = true);
     final result = await OBDService.instance.setCentralLocking(
       _vin,
@@ -143,7 +162,10 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     });
     _say(
       result.ok
-          ? context.tr(lock ? 'smart_key_done_lock' : 'smart_key_done_unlock')
+          ? [
+              context.tr(lock ? 'smart_key_done_lock' : 'smart_key_done_unlock'),
+              if (!_lockVerified) context.tr('lock_unverified_check'),
+            ].join('\n\n')
           : [
               context.tr('smart_key_rejected'),
               ?result.detail,
@@ -164,7 +186,8 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     }
     // Closing the windows moves glass that can trap a hand: it is the one
     // action here worth stopping for, so ask first.
-    if (action == CarAction.windowsClose && !await _confirmWindowsClose()) {
+    if (action == CarAction.windowsClose &&
+        !await _confirm('windows_close_title', 'windows_close_body')) {
       return;
     }
     if (!mounted) return;
@@ -185,17 +208,17 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     );
   }
 
-  Future<bool> _confirmWindowsClose() async =>
+  Future<bool> _confirm(String titleKey, String bodyKey) async =>
       await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           backgroundColor: KitColors.card,
           title: Text(
-            dialogContext.tr('windows_close_title'),
+            dialogContext.tr(titleKey),
             style: AppTextStyles.title,
           ),
           content: Text(
-            dialogContext.tr('windows_close_body'),
+            dialogContext.tr(bodyKey),
             style: AppTextStyles.caption,
           ),
           actions: [

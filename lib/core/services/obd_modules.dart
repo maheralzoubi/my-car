@@ -14,15 +14,26 @@ enum VehicleModule { abs, airbag, steering, body, cluster }
 /// 11-bit CAN IDs of one module: where to send a request and where its
 /// answer comes from.
 class ModuleAddress {
-  const ModuleAddress(this.request, this.response, {this.extendedAddress});
+  /// With [extendedAddress] and no [replyAddress], replies are expected to
+  /// lead with the same byte — Toyota's scheme: behind gateway 0x750 the
+  /// first byte of every frame, in both directions, is the module's own
+  /// address ("750 40 …" out, "758 40 …" back).
+  const ModuleAddress(
+    this.request,
+    this.response, {
+    this.extendedAddress,
+    int? replyAddress,
+  }) : _replyAddress = replyAddress;
 
   /// BMW: every request goes to the tester ID 6F1 with the module's
   /// address as first data byte (ISO-TP extended addressing), and the
-  /// module answers on 600 + its address.
+  /// module answers on 600 + its address, leading with the tester's
+  /// address F1 rather than its own.
   const ModuleAddress.bmw(int ecu)
       : request = 0x6F1,
         response = 0x600 + ecu,
-        extendedAddress = ecu;
+        extendedAddress = ecu,
+        _replyAddress = 0xF1;
 
   final int request;
   final int response;
@@ -31,10 +42,20 @@ class ModuleAddress {
   /// ISO-TP extended addressing; null for normal addressing.
   final int? extendedAddress;
 
+  final int? _replyAddress;
+
+  /// First byte of every reply frame under extended addressing; null for
+  /// normal addressing.
+  int? get replyAddress =>
+      extendedAddress == null ? null : _replyAddress ?? extendedAddress;
+
   String? get extendedHex => extendedAddress
       ?.toRadixString(16)
       .toUpperCase()
       .padLeft(2, '0');
+
+  String? get replyHex =>
+      replyAddress?.toRadixString(16).toUpperCase().padLeft(2, '0');
 
   String get requestHex => _hex3(request);
   String get responseHex => _hex3(response);
@@ -43,42 +64,35 @@ class ModuleAddress {
       id.toRadixString(16).toUpperCase().padLeft(3, '0');
 }
 
-/// A maker's diagnostic central-locking command: the module that drives the
-/// lock motors, the data identifier written with UDS service 0x2E, and the
-/// values that lock and unlock.
+/// A maker's diagnostic central-locking command: what to send to the module
+/// that drives the lock motors to lock, and what to send to unlock.
 ///
 /// This is a manufacturer function, not part of OBD-II — standard OBD has
 /// no way to move an actuator. Each maker needs its own entry, found in that
-/// maker's own diagnostic description; there is nothing to guess here, and a
-/// wrong identifier writes to whatever else answers to it.
+/// maker's own diagnostic description or a captured workshop session; there
+/// is nothing to guess here, and a wrong identifier writes to whatever else
+/// answers to it.
 class CentralLocking {
   const CentralLocking({
-    required this.address,
-    required this.did,
-    required this.lock,
-    required this.unlock,
+    required this.lockCommand,
+    required this.unlockCommand,
+    this.verified = false,
   });
 
-  final ModuleAddress address;
+  final ModuleCommand lockCommand;
+  final ModuleCommand unlockCommand;
 
-  /// Data identifier written with WriteDataByIdentifier (0x2E).
-  final int did;
+  /// The command has locked and unlocked a real car of this maker through
+  /// this app. False means it comes from published sources only, so a
+  /// confirmation from the module is not proof the doors did what was
+  /// asked — the screen must tell the driver to check.
+  final bool verified;
 
-  /// Values of the action byte.
-  final int lock;
-  final int unlock;
+  ModuleAddress get address => lockCommand.address;
 
-  /// The command to lock or unlock, two bytes first (see
-  /// [ModuleWrite.alternate]).
-  ModuleCommand write({required bool lock}) {
-    final action = lock ? this.lock : unlock;
-    return ModuleCommand.write(
-      address,
-      did,
-      [0x00, action],
-      alternate: [action],
-    );
-  }
+  /// The command to lock or unlock.
+  ModuleCommand write({required bool lock}) =>
+      lock ? lockCommand : unlockCommand;
 
   /// BMW F / G series: the JBBF (junction box electronics, diagnostic
   /// address 0x00) drives the lock motors. CAS is only the logical
@@ -91,12 +105,70 @@ class CentralLocking {
   /// byte 0x01 Verriegeln / 0x02 Sichern / 0x03 Entsichern /
   /// 0x04 Entriegeln / 0x05 selektiv FA / 0x06 selektiv Heckklappe.
   /// The SGBD states no required session and no precondition, and the
-  /// module has no SecurityAccess job at all.
+  /// module has no SecurityAccess job at all. The action is two bytes
+  /// first (see [ModuleCommand.alternate]). Confirmed on a 2014 F13.
   static const bmwJbbf = CentralLocking(
-    address: ModuleAddress.bmw(0x00),
-    did: 0xDA88,
-    lock: 0x01,
-    unlock: 0x04,
+    lockCommand: ModuleCommand.write(
+      ModuleAddress.bmw(0x00),
+      0xDA88,
+      [0x00, 0x01],
+      alternate: [0x01],
+    ),
+    unlockCommand: ModuleCommand.write(
+      ModuleAddress.bmw(0x00),
+      0xDA88,
+      [0x00, 0x04],
+      alternate: [0x04],
+    ),
+    verified: true,
+  );
+
+  /// Nissan / Infiniti: the body computer at 0x745, answering on 0x765,
+  /// inside the 0xC0 session ([VehicleProfile.moduleSession]). KWP
+  /// InputOutputControlByLocalIdentifier (0x30), local identifier 0x07,
+  /// function byte 0x00 (a one-shot, not a self-cancelling test), value
+  /// 0x01 lock all / 0x02 unlock all. 0x03 would unlock the driver's door
+  /// only. No SecurityAccess.
+  ///
+  /// Unlike the hazards and horn, this one persists: it is a real lock on
+  /// a real car, not a five-second actuator test.
+  static const nissanBcm = CentralLocking(
+    lockCommand: ModuleCommand.ioLocal(
+      ModuleAddress(0x745, 0x765),
+      0x07,
+      [0x00, 0x01],
+    ),
+    unlockCommand: ModuleCommand.ioLocal(
+      ModuleAddress(0x745, 0x765),
+      0x07,
+      [0x00, 0x02],
+    ),
+  );
+
+  /// Toyota / Lexus: the Main Body ECU, behind gateway 0x750 at extended
+  /// address 0x40, answering on 0x758. KWP2000 InputOutputControlByLocal
+  /// Identifier (0x30), local identifier 0x11 — the door-lock active test
+  /// Techstream sends. Bit 0x80 of the second byte is "lock all", 0x40
+  /// "unlock all".
+  ///
+  /// NOT verified on a car through this app. Sources: a 2014 Prius PHV
+  /// (PriusChat, ErikJ, reported working) and a 2016 Prius+ (same bytes);
+  /// a 2011 Prius α post has 0x06 instead of 0x00 in the first byte; and
+  /// one untested open-source sketch for 2015–2022 TNGA cars has 0x80 and
+  /// 0x40 the other way round. Legacy local identifiers are per ECU
+  /// generation, so on another model the same bytes could be refused or
+  /// mean something else — hence [verified] false.
+  static const toyotaBody = CentralLocking(
+    lockCommand: ModuleCommand.ioLocal(
+      ModuleAddress(0x750, 0x758, extendedAddress: 0x40),
+      0x11,
+      [0x00, 0x80, 0x00],
+    ),
+    unlockCommand: ModuleCommand.ioLocal(
+      ModuleAddress(0x750, 0x758, extendedAddress: 0x40),
+      0x11,
+      [0x00, 0x40, 0x00],
+    ),
   );
 }
 
@@ -119,12 +191,20 @@ class ModuleCommand {
     this.alternate,
   }) : service = 0x31;
 
+  /// KWP2000 InputOutputControlByLocalIdentifier: `30` + one-byte local
+  /// identifier + [data]. Older Toyota body ECUs drive actuators this way.
+  const ModuleCommand.ioLocal(this.address, this.id, this.data)
+      : service = 0x30,
+        alternate = null;
+
   final ModuleAddress address;
 
-  /// 0x2E (WriteDataByIdentifier) or 0x31 (RoutineControl).
+  /// 0x2E (WriteDataByIdentifier), 0x31 (RoutineControl) or 0x30 (KWP
+  /// InputOutputControlByLocalIdentifier).
   final int service;
 
-  /// Data identifier (0x2E) or routine identifier (0x31).
+  /// Data identifier (0x2E), routine identifier (0x31) or one-byte local
+  /// identifier (0x30).
   final int id;
 
   /// Bytes that follow the identifier.
@@ -145,19 +225,28 @@ class ModuleCommand {
   /// The request for [bytes], as the adapter sends it.
   String request(List<int> bytes) {
     final tail = bytes.map(Uds._hex2).join();
-    return service == 0x31
-        ? '3101${Uds._hex4(id)}$tail'
-        : '2E${Uds._hex4(id)}$tail';
+    return switch (service) {
+      0x31 => '3101${Uds._hex4(id)}$tail',
+      0x30 => '30${Uds._hex2(id)}$tail',
+      _ => '2E${Uds._hex4(id)}$tail',
+    };
   }
 
   /// Whether [payload] is this command's positive response: `6E` + the
   /// identifier for a write, `71 01` + the routine identifier for a
-  /// routine.
+  /// routine, `70` for a KWP actuator control.
   bool accepted(String payload) {
     final hex = payload.toUpperCase();
-    return service == 0x31
-        ? hex.startsWith('7101${Uds._hex4(id)}')
-        : hex.startsWith('6E${Uds._hex4(id)}');
+    return switch (service) {
+      0x31 => hex.startsWith('7101${Uds._hex4(id)}'),
+      // ISO 14230 echoes the local identifier after 0x70, but Toyota's
+      // KWP body ECUs are reported to answer a flat `70 00`. 0x70 is only
+      // ever the positive answer to 0x30 (a refusal is `7F 30 xx`), so
+      // the service byte alone is the safe read: a lock that happened
+      // must not be reported as refused, or the driver retries.
+      0x30 => hex.startsWith('70'),
+      _ => hex.startsWith('6E${Uds._hex4(id)}'),
+    };
   }
 }
 
@@ -320,6 +409,25 @@ class ServiceData {
     address: ModuleAddress.bmw(0x60),
     dids: [0x1001, 0x1003, 0xD10D, 0xD113, 0xD10A],
   );
+
+  /// Volkswagen group: the instrument cluster (`0x714`) holds the service
+  /// interval, readable in the default session with no security.
+  ///
+  /// Unlike BMW's, these identifiers come with captured answers, so their
+  /// meaning is known: 0x2243 distance since the last service (×100 km),
+  /// 0x2244 days since, 0x2260 distance remaining, 0x2261 days remaining,
+  /// 0x22A0 the interval's maximum distance (×100 km), 0x22A1 its maximum
+  /// time. Which of them a car answers depends on the cluster's part
+  /// number, so treat a missing one as normal.
+  ///
+  /// 0x2203 is the odometer, included because the maintenance screen needs
+  /// it to turn "x left" into a due reading. **It is read here and must
+  /// never be written** — altering a car's recorded mileage is a crime,
+  /// and nothing in this app has any business doing it.
+  static const vagCluster = ServiceData(
+    address: ModuleAddress(0x714, 0x77E),
+    dids: [0x2243, 0x2244, 0x2260, 0x2261, 0x22A0, 0x22A1, 0x2203],
+  );
 }
 
 /// BMW's CBS service items (`CBSKENNUNG`), by the code that leads each
@@ -386,6 +494,7 @@ class VehicleProfile {
     this.lockStatus,
     this.serviceData,
     this.dtcFallback,
+    this.moduleSession,
     this.actions = const {},
   });
 
@@ -403,6 +512,16 @@ class VehicleProfile {
   /// How this maker's modules read faults when they refuse UDS 0x19.
   /// Null means 0x19 is the only way we know for this maker.
   final DtcFallback? dtcFallback;
+
+  /// A DiagnosticSessionControl request this maker's modules need accepted
+  /// before they answer anything at all, or null when none is needed.
+  ///
+  /// Nissan is the case this exists for: its non-powertrain modules return
+  /// an error to every read until `10 C0` has been accepted, so without it
+  /// a perfectly healthy car scans as five modules that said nothing. BMW
+  /// and Toyota need none — for them the extended session is an escalation
+  /// after a refusal, which is a different thing.
+  final String? moduleSession;
 
   /// What to send for each [CarAction] this maker can do, in order. An
   /// action missing from the map is one this car cannot be asked to do.
@@ -427,6 +546,7 @@ class VehicleProfile {
     // real car, and against openpilot's fingerprints across ~40 platforms.
     // The airbag and steering modules are KWP, hence [dtcFallback].
     dtcFallback: DtcFallback.toyotaKwp,
+    centralLocking: CentralLocking.toyotaBody,
     modules: {
       VehicleModule.abs: ModuleAddress(0x7B0, 0x7B8),
       VehicleModule.airbag: ModuleAddress(0x780, 0x788),
@@ -459,9 +579,16 @@ class VehicleProfile {
     },
   );
 
+  /// Nissan / Infiniti. The response ID is the request + 0x20, which looks
+  /// like a typo for the usual +8 but is Nissan's real convention — it is
+  /// a named constant in openpilot and holds across the fleet. It is not
+  /// universal within the maker, though, so every response ID here is
+  /// stored rather than computed.
   static const nissan = VehicleProfile(
     id: 'nissan',
     brands: ['nissan', 'infiniti'],
+    // Nothing outside the powertrain answers until this is accepted.
+    moduleSession: '10C0',
     modules: {
       VehicleModule.abs: ModuleAddress(0x740, 0x760),
       VehicleModule.airbag: ModuleAddress(0x752, 0x772),
@@ -469,7 +596,35 @@ class VehicleProfile {
       VehicleModule.body: ModuleAddress(0x745, 0x765),
       VehicleModule.cluster: ModuleAddress(0x743, 0x763),
     },
+    centralLocking: CentralLocking.nissanBcm,
+    actions: _nissanActions,
   );
+
+  /// Nissan's body computer drives the lock motors; the IPDM-E/R drives the
+  /// horn. Both take KWP `30 <lid> <function> <value>`, where function 0x00
+  /// is a one-shot and 0x20 a five-second test that cancels itself.
+  ///
+  /// Documented by two independent reverse engineerings of real cars — a
+  /// 2013 Qashqai J10 and a 370Z — with no SecurityAccess. The PID numbers
+  /// were read off those two models, so treat them as a starting point on
+  /// anything else: [CentralLocking.verified] stays false until this app
+  /// has locked a Nissan itself.
+  static const _nissanBody = ModuleAddress(0x745, 0x765);
+  static const _nissanIpdm = ModuleAddress(0x74D, 0x76D);
+
+  static const _nissanActions = {
+    // Hazards for five seconds (self-cancelling), then a short horn.
+    CarAction.findCar: [
+      ModuleCommand.ioLocal(_nissanBody, 0x4C, [0x20, 0x01]),
+      ModuleCommand.ioLocal(_nissanIpdm, 0x05, [0x00, 0x01]),
+    ],
+    CarAction.wipersFront: [
+      ModuleCommand.ioLocal(_nissanBody, 0x45, [0x20, 0x01]),
+    ],
+    CarAction.interiorLight: [
+      ModuleCommand.ioLocal(_nissanBody, 0x17, [0x20, 0x01]),
+    ],
+  };
 
   /// F / G series (2009+: D-CAN behind the central gateway), e.g. the
   /// 2014 640i (F06 / F12 / F13). DSC = stability control incl. ABS,
@@ -615,7 +770,38 @@ class VehicleProfile {
     CarAction.parkingHeaterOff: [ModuleCommand.routine(_ihka, 0xA11A, [])],
   };
 
-  static const all = [toyota, hyundaiKia, ford, nissan, bmw];
+  /// Volkswagen group (2008+, the UDS era). Response = request + 0x6A for
+  /// everything in the body/chassis range; engine and transmission use the
+  /// standard OBD-II `0x7E0`/`0x7E1` pair instead.
+  ///
+  /// Addresses come from an extraction of VW's own ODIS database, each one
+  /// cross-checked against live-car signal captures. **Do not compute these
+  /// from the two-digit VCDS address.** The allocation is arbitrary: ABS is
+  /// 03 but `0x713`, the cluster is 17 but `0x714`, and the comfort system
+  /// is 46 while `0x746` is the air-conditioning module — so the obvious
+  /// guess reaches the wrong ECU and gets an answer from it.
+  ///
+  /// Address 46 itself is pre-UDS: on every car this profile covers, the
+  /// comfort system was folded into central electrics (09, `0x70E`).
+  ///
+  /// No commands: VW's factory actuator list for the body module runs to 51
+  /// entries — horn, every indicator bulb, wipers, tailgate — and contains
+  /// no door-lock, window or mirror entry at all. Unlike BMW, there is
+  /// probably nothing here to find.
+  static const vag = VehicleProfile(
+    id: 'vag',
+    brands: ['volkswagen', 'audi', 'skoda', 'škoda', 'seat', 'cupra'],
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x713, 0x77D),
+      VehicleModule.airbag: ModuleAddress(0x715, 0x77F),
+      VehicleModule.steering: ModuleAddress(0x712, 0x77C),
+      VehicleModule.body: ModuleAddress(0x70E, 0x778),
+      VehicleModule.cluster: ModuleAddress(0x714, 0x77E),
+    },
+    serviceData: ServiceData.vagCluster,
+  );
+
+  static const all = [toyota, hyundaiKia, ford, nissan, bmw, vag];
 
   /// The profile for the car with this [vin], or null when the maker is
   /// unknown or has no profile yet.

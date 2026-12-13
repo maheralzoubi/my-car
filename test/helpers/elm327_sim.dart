@@ -88,10 +88,15 @@ class SimModule {
     this.responses, {
     this.inExtendedSession,
     this.needsLongTimeout = false,
+    this.replyAddress = 'F1',
   });
 
   /// CAN ID its answers come from (e.g. '7B8').
   final String responseId;
+
+  /// Under extended addressing, the byte that leads each answer frame: the
+  /// tester's F1 on a BMW, the module's own address on a Toyota.
+  final String replyAddress;
 
   /// UDS request (e.g. '19020D') → reply. Missing → 'NO DATA'.
   final Map<String, String> responses;
@@ -388,16 +393,17 @@ class FakeElm327 {
           : answer;
     }
     // Extended addressing is only modelled the way a real adapter was
-    // logged: headers on, raw frames "ID F1 PCI data". [answer] is the bare
-    // UDS payload here.
+    // logged: headers on, raw frames "ID F1 PCI data" (F1 being the
+    // module's [SimModule.replyAddress]). [answer] is the bare UDS payload.
     if (!headers || answer == 'NO DATA') return 'NO DATA';
+    final ra = module.replyAddress;
     final bytes = answer.split(' ');
     if (bytes.length <= 6) {
-      return '${module.responseId} F1 0${bytes.length} ${bytes.join(' ')}';
+      return '${module.responseId} $ra 0${bytes.length} ${bytes.join(' ')}';
     }
     final len = bytes.length.toRadixString(16).toUpperCase().padLeft(3, '0');
     final frames = [
-      '${module.responseId} F1 1${len[0]} ${len.substring(1)} '
+      '${module.responseId} $ra 1${len[0]} ${len.substring(1)} '
           '${bytes.take(5).join(' ')}',
     ];
     // The rest only follows a flow-control frame that reaches the module.
@@ -405,7 +411,7 @@ class FakeElm327 {
     if (fcOk && !losesConsecutiveFrames) {
       for (var i = 5, n = 1; i < bytes.length; i += 6, n = (n + 1) & 0xF) {
         frames.add(
-          '${module.responseId} F1 2${n.toRadixString(16).toUpperCase()} '
+          '${module.responseId} $ra 2${n.toRadixString(16).toUpperCase()} '
           '${bytes.skip(i).take(6).join(' ')}',
         );
       }

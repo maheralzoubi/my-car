@@ -885,6 +885,10 @@ class AppLocalizations {
           'buttons only animate.',
       'smart_key_done_lock': 'Doors locked.',
       'smart_key_done_unlock': 'Doors unlocked.',
+      'lock_unverified_title': 'Not yet confirmed on this car',
+      'lock_unverified_body':
+          'The lock command for this make comes from published sources and has not been tested on a car through this app. Some models may refuse it. Stay next to the car and check the doors after you send it.',
+      'lock_unverified_check': 'Check the doors yourself — this command is not yet confirmed for this make.',
       'smart_key_rejected': 'The car did not carry out the command.',
       'smart_key_live_notice':
           'Lock and unlock reach the car. Engine start and climate are demo '
@@ -1788,6 +1792,10 @@ class AppLocalizations {
           'للعرض فقط.',
       'smart_key_done_lock': 'تم قفل الأبواب.',
       'smart_key_done_unlock': 'تم فتح الأبواب.',
+      'lock_unverified_title': 'لم يُجرَّب على هذه السيارة بعد',
+      'lock_unverified_body':
+          'أمر القفل لهذه الشركة مأخوذ من مصادر منشورة ولم يُجرَّب على سيارة عبر هذا التطبيق. قد ترفضه بعض الموديلات. ابقَ بجانب السيارة وتأكد من الأبواب بعد الإرسال.',
+      'lock_unverified_check': 'تأكد من الأبواب بنفسك — هذا الأمر لم يُؤكَّد بعد لهذه الشركة.',
       'smart_key_rejected': 'لم تنفّذ السيارة الأمر.',
       'smart_key_live_notice':
           'القفل والفتح يصلان إلى السيارة. تشغيل المحرك والتكييف للعرض فقط.',

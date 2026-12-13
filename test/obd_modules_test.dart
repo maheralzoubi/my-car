@@ -561,11 +561,79 @@ void main() {
       sim(toyota(), (rig) {
         final skip = rig.elm.commands.length;
         final r = rig.drive(
-          rig.adapter.setCentralLocking(VehicleProfile.toyota, lock: true),
+          rig.adapter.setCentralLocking(VehicleProfile.ford, lock: true),
         );
         expect(r.status, CommandStatus.unsupported);
         expect(rig.commandsAfter(skip), isEmpty);
       });
+    });
+
+    group('Toyota body ECU', () {
+      SimCar body(Map<String, String> responses, {String replyAddress = '40'}) =>
+          SimCar(
+            protocol: '6',
+            responses: const {'0100': '41 00 08 18 00 00'},
+            modules: {
+              // Main Body ECU behind gateway 0x750 at extended address
+              // 0x40; its replies lead with its own address, not F1.
+              '750/40': SimModule(
+                '758',
+                responses,
+                replyAddress: replyAddress,
+              ),
+            },
+          );
+
+      test('lock sends KWP 30 11 00 80 00 to 750/40 and reports done', () {
+        sim(body({'3011008000': '70 11'}), (rig) {
+          final skip = rig.elm.commands.length;
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(VehicleProfile.toyota, lock: true),
+          );
+          expect(r.status, CommandStatus.done);
+          expect(
+            rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+            ['3011008000'],
+          );
+          expect(rig.commandsAfter(skip), containsAll(['ATSH750', 'ATCEA40']));
+          expect(rig.elm.extendedAddress, isNull);
+        });
+      });
+
+      test('unlock sends 30 11 00 40 00; a flat 70 00 counts as done', () {
+        sim(body({'3011004000': '70 00'}), (rig) {
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(VehicleProfile.toyota, lock: false),
+          );
+          expect(r.status, CommandStatus.done);
+        });
+      });
+
+      test('a frame led by F1 is not this module\'s reply', () {
+        sim(body({'3011008000': '70 11'}, replyAddress: 'F1'), (rig) {
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(VehicleProfile.toyota, lock: true),
+          );
+          expect(r.status, CommandStatus.noReply);
+          expect(r.detail, '750/40 → no reply');
+        });
+      });
+
+      test('a refusal is reported with its code, never as a lock', () {
+        sim(body({'3011008000': '7F 30 31'}), (rig) {
+          final r = rig.drive(
+            rig.adapter.setCentralLocking(VehicleProfile.toyota, lock: true),
+          );
+          expect(r.status, CommandStatus.refused);
+          expect(r.detail, '750/40 → 7F 30 31 requestOutOfRange');
+        });
+      });
+    });
+
+    test('only the BMW command is marked as verified on a real car', () {
+      expect(VehicleProfile.bmw.centralLocking!.verified, isTrue);
+      expect(VehicleProfile.toyota.centralLocking!.verified, isFalse);
+      expect(VehicleProfile.hyundaiKia.centralLocking, isNull);
     });
 
     test('a clone that cannot address modules is "unreachable"', () {
@@ -681,6 +749,214 @@ void main() {
         // session" rather than silently sending Toyota's request.
         expect(asked.contains('1380'), isFalse);
         expect(asked.contains('1003'), isTrue);
+      });
+    });
+  });
+
+  group('Volkswagen group', () {
+    test('a VW VIN selects the VAG profile', () {
+      expect(VehicleProfile.forVin('WVWZZZ1KZAW000001'), VehicleProfile.vag);
+      expect(VehicleProfile.forVin('WAUZZZ8K9BA000001'), VehicleProfile.vag);
+    });
+
+    test('the addresses are the ODIS ones, not the VCDS numbers', () {
+      final m = VehicleProfile.vag.modules;
+      // Every one of these is a trap: the obvious guess from the two-digit
+      // VCDS address is wrong, and for the body module it is worse than
+      // wrong — 0x746 is the air-conditioning module and answers.
+      expect(m[VehicleModule.abs]!.request, 0x713); // VCDS 03, not 0x703
+      expect(m[VehicleModule.cluster]!.request, 0x714); // VCDS 17
+      expect(m[VehicleModule.steering]!.request, 0x712); // VCDS 44
+      expect(m[VehicleModule.body]!.request, 0x70E); // VCDS 09, never 0x746
+      for (final a in m.values) {
+        expect(a.request, isNot(0x746));
+        // Response is request + 0x6A throughout the body/chassis range.
+        expect(a.response, a.request + 0x6A);
+      }
+    });
+
+    test('scans each module on its own address', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '713': SimModule('77D', {'19020D': '59 02 FF 51 03 00 08'}),
+          '715': SimModule('77F', {'19020D': '59 02 FF'}),
+        },
+      );
+      sim(car, (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.vag),
+        );
+        final byModule = {for (final r in results) r.module: r};
+        // 51 03: the top two bits (01) make it a C code, the next two
+        // its first digit, so 0x5103 reads as C1103.
+        expect(byModule[VehicleModule.abs]!.status, ModuleScanStatus.read);
+        expect(byModule[VehicleModule.abs]!.dtcs, ['C1103']);
+        expect(byModule[VehicleModule.airbag]!.status, ModuleScanStatus.read);
+        expect(byModule[VehicleModule.airbag]!.dtcs, isEmpty);
+        expect(byModule[VehicleModule.body]!.status, ModuleScanStatus.noReply);
+      });
+    });
+
+    test('service interval is read from the cluster, odometer included', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '714': SimModule('77E', {
+            '222243': '62 22 43 00 02', // 200 km since the last service
+            '222260': '62 22 60 39 BC', // 14780 km remaining
+            '222203': '62 22 03 42 B7', // odometer
+          }),
+        },
+      );
+      sim(car, (rig) {
+        final data = rig.drive(
+          rig.adapter.readServiceData(VehicleProfile.vag),
+        );
+        expect(data.keys, [0x2243, 0x2260, 0x2203]);
+        expect(data[0x2243], [0x00, 0x02]);
+        expect(data[0x2260], [0x39, 0xBC]);
+      });
+    });
+
+    test('no commands are claimed for this maker', () {
+      expect(VehicleProfile.vag.centralLocking, isNull);
+      expect(VehicleProfile.vag.actions, isEmpty);
+      sim(toyota(), (rig) {
+        final r = rig.drive(
+          rig.adapter.setCentralLocking(VehicleProfile.vag, lock: true),
+        );
+        expect(r.status, CommandStatus.unsupported);
+      });
+    });
+  });
+
+  group('Nissan', () {
+    SimCar nissanCar(Map<String, SimModule> modules) => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: modules,
+    );
+
+    test('every request opens the 0xC0 session first', () {
+      final car = nissanCar(const {
+        '740': SimModule('760', {
+          '10C0': '50 C0',
+          '19020D': '59 02 FF 51 03 00 08',
+        }),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.nissan),
+        );
+        final abs = results.firstWhere((r) => r.module == VehicleModule.abs);
+        expect(abs.status, ModuleScanStatus.read);
+        expect(abs.dtcs, ['C1103']);
+        // The session precedes the read, for this module and every other.
+        final sent = rig
+            .commandsAfter(skip)
+            .where((c) => !c.startsWith('AT'))
+            .toList();
+        expect(sent.first, '10C0');
+        expect(sent.indexOf('10C0'), lessThan(sent.indexOf('19020D')));
+      });
+    });
+
+    test('a module that never answers is still reported as no reply, not '
+        'as a session failure', () {
+      sim(nissanCar(const {}), (rig) {
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.nissan),
+        );
+        expect(results, hasLength(VehicleProfile.nissan.modules.length));
+        expect(
+          results.every((r) => r.status == ModuleScanStatus.noReply),
+          isTrue,
+        );
+      });
+    });
+
+    test('lock and unlock go to the body computer as KWP 30 07', () {
+      final car = nissanCar(const {
+        '745': SimModule('765', {
+          '10C0': '50 C0',
+          '30070001': '70 00',
+          '30070002': '70 00',
+        }),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        expect(
+          rig
+              .drive(
+                rig.adapter.setCentralLocking(
+                  VehicleProfile.nissan,
+                  lock: true,
+                ),
+              )
+              .status,
+          CommandStatus.done,
+        );
+        expect(
+          rig
+              .drive(
+                rig.adapter.setCentralLocking(
+                  VehicleProfile.nissan,
+                  lock: false,
+                ),
+              )
+              .status,
+          CommandStatus.done,
+        );
+        final sent = rig
+            .commandsAfter(skip)
+            .where((c) => !c.startsWith('AT'))
+            .toList();
+        expect(sent, ['10C0', '30070001', '10C0', '30070002']);
+      });
+    });
+
+    test('the Nissan lock is not claimed as verified on a real car', () {
+      expect(CentralLocking.nissanBcm.verified, isFalse);
+    });
+
+    test('find car flashes the hazards then sounds the horn, on two '
+        'different modules', () {
+      final car = nissanCar(const {
+        '745': SimModule('765', {'10C0': '50 C0', '304C2001': '70 00'}),
+        '74D': SimModule('76D', {'10C0': '50 C0', '30050001': '70 00'}),
+      });
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final r = rig.drive(
+          rig.adapter.runAction(VehicleProfile.nissan, CarAction.findCar),
+        );
+        expect(r.status, CommandStatus.done);
+        expect(
+          rig.commandsAfter(skip).where((c) => !c.startsWith('AT')),
+          ['10C0', '304C2001', '10C0', '30050001'],
+        );
+      });
+    });
+
+    test('a maker with no session sends none', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: const {
+          '713': SimModule('77D', {'19020D': '59 02 FF'}),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        rig.drive(rig.adapter.scanModules(VehicleProfile.vag));
+        expect(
+          rig.commandsAfter(skip).where((c) => c.startsWith('10')),
+          isEmpty,
+        );
       });
     });
   });
