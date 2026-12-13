@@ -109,7 +109,17 @@ void main() {
             expect(id == 0x7DF || (id >= 0x7E0 && id <= 0x7EF), isFalse);
           }
           expect(a.requestHex, hasLength(3));
-          expect(a.extendedAddress != null, p == VehicleProfile.bmw);
+          // Extended addressing always says which byte replies lead with:
+          // BMW's modules answer with the tester's address, everyone
+          // else's with their own. Normal addressing has neither.
+          expect(a.replyAddress != null, a.extendedAddress != null);
+          if (a.extendedAddress != null) {
+            expect(
+              a.replyAddress,
+              p == VehicleProfile.bmw ? 0xF1 : a.extendedAddress,
+              reason: p.id,
+            );
+          }
         }
       }
     });
@@ -135,7 +145,11 @@ void main() {
           'ATSH780', 'ATCRA788', '19020D',
           'ATSH7A1', 'ATCRA7A9', '19020D',
           'ATSH7C0', 'ATCRA7C8', '19020D',
-          'ATAR', 'ATSH7DF',
+          // The body module is behind the 0x750 gateway, so it needs the
+          // extended-addressing setup the others do not.
+          'ATSH750', 'ATCRA758', 'ATCEA40',
+          'ATFCSH750', 'ATFCSD40300000', 'ATFCSM1', 'ATH1', '19020D',
+          'ATH0', 'ATFCSM0', 'ATCEA', 'ATAR', 'ATSH7DF',
           ...released,
         ]);
         expect(results.map((r) => r.module), [
@@ -143,6 +157,7 @@ void main() {
           VehicleModule.airbag,
           VehicleModule.steering,
           VehicleModule.cluster,
+          VehicleModule.body,
         ]);
         expect(results[0].status, ModuleScanStatus.read);
         expect(results[0].dtcs, ['C0035', '~C1201']);
@@ -833,6 +848,64 @@ void main() {
     });
   });
 
+  group('Toyota body module (gateway 0x750)', () {
+    test('reads through extended addressing, with the reply leading with '
+        'the module address rather than the tester', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: {
+          // The Main Body ECU is KWP, so it refuses 0x19 and answers
+          // 13 80 — exactly as a real Toyota does.
+          '750/40': SimModule(
+            '758',
+            const {'19020D': '7F 19 11', '1380': '53 01 80 10'},
+            replyAddress: '40',
+          ),
+        },
+      );
+      sim(car, (rig) {
+        final skip = rig.elm.commands.length;
+        final results = rig.drive(
+          rig.adapter.scanModules(VehicleProfile.toyota),
+        );
+        final body = results.firstWhere((r) => r.module == VehicleModule.body);
+        expect(body.status, ModuleScanStatus.read);
+        expect(body.dtcs, ['B0010']);
+        // The gateway is addressed, and the reply filter is the module's
+        // own byte, not BMW's tester byte.
+        final sent = rig.commandsAfter(skip);
+        expect(sent, containsAll(['ATSH750', 'ATCRA758', 'ATCEA40']));
+        expect(sent, isNot(contains('ATCEAF1')));
+      });
+    });
+
+    test('frames from another module sharing 0x758 are discarded', () {
+      final car = SimCar(
+        protocol: '6',
+        responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+        modules: {
+          // A different module behind the same gateway answers on the
+          // same CAN ID, leading with its own address (0x2A, the TPMS).
+          // Its frames must not be read as the body module's faults.
+          '750/40': SimModule(
+            '758',
+            const {'19020D': '7F 19 11', '1380': '53 00'},
+            replyAddress: '2A',
+          ),
+        },
+      );
+      sim(car, (rig) {
+        final body = rig
+            .drive(rig.adapter.scanModules(VehicleProfile.toyota))
+            .firstWhere((r) => r.module == VehicleModule.body);
+        // Nothing addressed to us came back, so: no reply, never "clean".
+        expect(body.status, isNot(ModuleScanStatus.read));
+        expect(body.dtcs, isEmpty);
+      });
+    });
+  });
+
   group('Nissan', () {
     SimCar nissanCar(Map<String, SimModule> modules) => SimCar(
       protocol: '6',
@@ -1026,13 +1099,15 @@ void main() {
     });
 
     test('a module this maker has no address for sends nothing', () {
+      const sparse = VehicleProfile(
+        id: 'sparse',
+        brands: ['nobody'],
+        modules: {VehicleModule.abs: ModuleAddress(0x7B0, 0x7B8)},
+      );
       sim(toyota(), (rig) {
         final skip = rig.elm.commands.length;
         final r = rig.drive(
-          rig.adapter.clearModuleDtcs(
-            VehicleProfile.toyota,
-            VehicleModule.body, // Toyota profile has no body address yet
-          ),
+          rig.adapter.clearModuleDtcs(sparse, VehicleModule.airbag),
         );
         expect(r.status, CommandStatus.unsupported);
         expect(rig.commandsAfter(skip), isEmpty);

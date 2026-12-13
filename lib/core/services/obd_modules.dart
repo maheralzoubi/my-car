@@ -552,6 +552,14 @@ class VehicleProfile {
       VehicleModule.airbag: ModuleAddress(0x780, 0x788),
       VehicleModule.steering: ModuleAddress(0x7A1, 0x7A9),
       VehicleModule.cluster: ModuleAddress(0x7C0, 0x7C8),
+      // The Main Body ECU is not on an address of its own: 0x750 is a
+      // gateway shared by the body, chassis and driver-assistance
+      // modules, each picked out by the first byte of every frame. That
+      // is the same extended addressing BMW uses, except the reply leads
+      // with the module's own address rather than the tester's — and
+      // since several modules answer on 0x758 at once, the reply filter
+      // is what keeps their frames apart.
+      VehicleModule.body: ModuleAddress(0x750, 0x758, extendedAddress: 0x40),
     },
   );
 
