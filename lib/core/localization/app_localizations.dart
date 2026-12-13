@@ -125,6 +125,10 @@ class AppLocalizations {
           'Raw bytes, exactly as the cluster answered. Copy and send them so '
           'the service intervals can be decoded correctly.',
       'service_data_copied': 'Service data copied.',
+      'cbs_items_found': 'This car tracks:',
+      'cbs_unframed':
+          'The service block could not be read as records. Send the bytes '
+          'anyway — they are what the decoding needs.',
       'share_diagnostic_log': 'Share log',
       'diagnostic_log_copied': 'Diagnostic log copied — paste it into a message to support.',
       'btn_initializing': 'INITIALIZING...',
@@ -1047,6 +1051,10 @@ class AppLocalizations {
           'بايتات خام كما ردّت بها لوحة العدّادات تماماً. انسخها وأرسلها '
           'ليُفكّ ترميز فترات الصيانة بشكل صحيح.',
       'service_data_copied': 'تم نسخ بيانات الصيانة.',
+      'cbs_items_found': 'هذه السيارة تتابع:',
+      'cbs_unframed':
+          'تعذّرت قراءة كتلة الصيانة كسجلات. أرسل البايتات على أي حال — '
+          'فهي ما يحتاجه فكّ الترميز.',
       'share_diagnostic_log': 'مشاركة السجل',
       'diagnostic_log_copied': 'تم نسخ سجل التشخيص — الصقه في رسالة إلى الدعم.',
       'btn_initializing': 'جارٍ التهيئة...',

@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/bmw_cbs.dart';
 import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
@@ -294,6 +295,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     if (!mounted) return;
     setState(() => _readingService = false);
 
+    // 0x1001 is the service block; everything else read alongside it is
+    // context (odometer, on-board date) that needs no framing.
+    final cbs = CbsRecords.parse(data[0x1001]);
     final text = data.isEmpty
         ? ''
         : [
@@ -321,6 +325,35 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                 ),
                 style: AppTextStyles.caption,
               ),
+              // What the service block could be read as, which is as far
+              // as the published descriptions go: how many records, how
+              // long each is, and which service item each belongs to.
+              // The values inside a record still need a layout read off a
+              // real car, so they are not shown rather than guessed.
+              if (data.isNotEmpty) ...[
+                SizedBox(height: 10.h),
+                if (cbs == null)
+                  Text(
+                    dialogContext.tr('cbs_unframed'),
+                    style: AppTextStyles.caption.copyWith(
+                      color: KitTone.warn.color,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    dialogContext.tr('cbs_items_found'),
+                    style: AppTextStyles.caption,
+                  ),
+                  SizedBox(height: 4.h),
+                  for (final item in cbs.items)
+                    Text(
+                      '• ${item.name}',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.accentCyan,
+                      ),
+                    ),
+                ],
+              ],
               if (text.isNotEmpty) ...[
                 SizedBox(height: 12.h),
                 SelectableText(
