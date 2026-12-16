@@ -40,6 +40,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // VIN
   String? _vin;
+
+  /// The car was asked for its VIN and gave none — Gulf-market cars often
+  /// lack mode 09. The maker is then the driver's to choose.
+  bool _vinMissing = false;
   Map<String, String> _vinInfo = {};
 
   // In-app alert overlay
@@ -206,19 +210,99 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _fetchVin() async {
     final vin = await OBDService.instance.getVin();
-    if (!mounted || vin == null) return;
+    if (!mounted) return;
+    if (vin == null) {
+      // No VIN, no maker: say so and let the driver pick it, rather than
+      // leave the airbag and ABS lamps silently unread.
+      await OBDService.instance.loadChosenProfile();
+      if (!mounted) return;
+      setState(() => _vinMissing = true);
+      _scanModules();
+      return;
+    }
     setState(() {
       _vin = vin;
+      _vinMissing = false;
       _vinInfo = VinDecoder.decode(vin);
     });
     _scanModules();
+  }
+
+  /// Lets the driver say which maker this car is, when it gives no VIN.
+  Future<void> _chooseMaker() async {
+    final picked = await showModalBottomSheet<VehicleProfile?>(
+      context: context,
+      backgroundColor: KitColors.screen,
+      isScrollControlled: true,
+      builder: (sheetCtx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.symmetric(vertical: 12.h),
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 8.h),
+              child: Text(
+                sheetCtx.tr('maker_pick_title'),
+                style: AppTextStyles.title,
+              ),
+            ),
+            for (final p in VehicleProfile.all)
+              ListTile(
+                title: Text(p.label, style: AppTextStyles.label),
+                trailing: OBDService.instance.chosenProfile == p
+                    ? Icon(Icons.check_rounded, color: AppColors.accentCyan)
+                    : null,
+                onTap: () => Navigator.pop(sheetCtx, p),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await OBDService.instance.chooseProfile(picked);
+    if (!mounted) return;
+    setState(() => _modules = {});
+    _scanModules();
+  }
+
+  Widget _buildMakerCard() {
+    final chosen = OBDService.instance.chosenProfile;
+    final tone = chosen == null ? KitTone.warn : KitTone.cyan;
+    return KitCard(
+      accent: tone.solid,
+      color: Color.alphaBlend(tone.soft, KitColors.card),
+      onTap: _chooseMaker,
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      child: Row(
+        children: [
+          Icon(Icons.directions_car_outlined, color: tone.color, size: 20.r),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Text(
+              chosen == null
+                  ? context.tr('maker_unknown')
+                  : context
+                        .tr('maker_chosen')
+                        .replaceAll('{maker}', chosen.label),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tone.color,
+              ),
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: tone.color, size: 20.r),
+        ],
+      ),
+    );
   }
 
   /// Reads the ABS / airbag / steering / body modules' own fault codes, for
   /// makers with a [VehicleProfile]. Needs the VIN; a no-op without one.
   Future<void> _scanModules() async {
     final vin = _vin;
-    if (vin == null || _scanningModules) return;
+    if (OBDService.instance.profileFor(vin) == null || _scanningModules) {
+      return;
+    }
     if (!OBDService.instance.isInitialized) return;
     _scanningModules = true;
     try {
@@ -544,6 +628,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           children: [
                             if (_vin != null) ...[
                               _buildVinCard(),
+                              SizedBox(height: 12.h),
+                            ] else if (_vinMissing) ...[
+                              _buildMakerCard(),
                               SizedBox(height: 12.h),
                             ],
                             if (MaintenanceService.instance.dueCount > 0) ...[

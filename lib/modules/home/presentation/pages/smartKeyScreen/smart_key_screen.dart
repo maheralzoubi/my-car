@@ -84,7 +84,7 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
     if (!mounted) return;
     setState(() {
       _vin = vin;
-      final locking = VehicleProfile.forVin(vin)?.centralLocking;
+      final locking = OBDService.instance.profileFor(vin)?.centralLocking;
       _canActuate = locking != null;
       _lockVerified = locking?.verified ?? false;
       _actions = OBDService.instance.availableActions(vin);

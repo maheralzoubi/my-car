@@ -1291,7 +1291,39 @@ class ProductionOBDAdapter implements OBDAdapter {
   Future<String?> getVin() async {
     if (!_connected) return null;
     final r = await _sendAT('0902', timeout: 6000);
-    return _parseVin(r);
+    final vin = _parseVin(r);
+    if (vin != null) return vin;
+    // Mode 09 is an emissions-market requirement (US, EU): many cars sold
+    // in the Gulf never implement it, and without a VIN the maker is
+    // unknown, so every module scan and command quietly stays off. The
+    // engine computer usually still knows its VIN as a data identifier:
+    // UDS 22 F190, or KWP 1A 90 on older ones. Read-only, both of them.
+    return _vinFromEngine();
+  }
+
+  Future<String?> _vinFromEngine() async {
+    String? vin;
+    await _withModules((request) async {
+      const engine = ModuleAddress(0x7E0, 0x7E8);
+      for (final (ask, head) in const [('22F190', '62F190'), ('1A90', '5A90')]) {
+        final payloads = await request(engine, ask);
+        if (payloads == null) return; // the adapter cannot address it
+        for (final p in payloads) {
+          final hex = p.toUpperCase();
+          if (!hex.startsWith(head)) continue;
+          final b = _hexBytes(hex.substring(head.length));
+          final start = b.indexWhere((x) => x != 0);
+          if (start < 0 || b.length - start < 17) continue;
+          final candidate = String.fromCharCodes(b.sublist(start, start + 17));
+          if (_isValidVin(candidate)) {
+            vin = candidate;
+            _log.event('VIN read from the engine with $ask (mode 09 gave none)');
+            return;
+          }
+        }
+      }
+    });
+    return vin;
   }
 
   /// Several ECUs may answer 0902 (e.g. GM ECM + TCM), and with headers off

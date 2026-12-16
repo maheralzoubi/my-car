@@ -1149,6 +1149,28 @@ class VehicleProfile {
 
   /// The profile for the car with this [vin], or null when the maker is
   /// unknown or has no profile yet.
+  /// The makes this profile covers, as the driver would name them — for
+  /// choosing a maker by hand when the car gives no VIN.
+  String get label => switch (id) {
+    'toyota' => 'Toyota / Lexus',
+    'hyundai_kia' => 'Hyundai / Kia / Genesis',
+    'ford' => 'Ford / Lincoln',
+    'mazda' => 'Mazda',
+    'nissan' => 'Nissan / Infiniti',
+    'bmw' => 'BMW / MINI',
+    'vag' => 'Volkswagen / Audi / Skoda / SEAT',
+    'mitsubishi' => 'Mitsubishi',
+    'honda' => 'Honda / Acura',
+    'mg' => 'MG',
+    'byd' => 'BYD',
+    'haval' => 'Haval / GWM',
+    _ => id,
+  };
+
+  /// The profile with this [id], or null.
+  static VehicleProfile? byId(String? id) =>
+      all.where((p) => p.id == id).firstOrNull;
+
   static VehicleProfile? forVin(String? vin) {
     if (vin == null || vin.length != 17) return null;
     final maker = (VinDecoder.decode(vin)['manufacturer'] ?? '').toLowerCase();

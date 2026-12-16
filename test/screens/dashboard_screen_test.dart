@@ -806,6 +806,49 @@ void main() {
         await unmount(tester);
       });
 
+      testWidgets('[$lang] a car that gives no VIN asks for its maker, and '
+          'the modules are scanned with the one chosen', (tester) async {
+        final gulf = FakeOBDAdapter()
+          ..vinToReturn = null
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+          ];
+        addTearDown(gulf.dispose);
+        await mountConnected(tester, locale: locale, adapter: gulf);
+        await tester.pump(const Duration(seconds: 1));
+
+        // Not scanned blind, and not silently skipped either: it asks.
+        expect(gulf.scannedProfile, isNull);
+        final card = find.text(tr('maker_unknown', locale));
+        expect(card, findsOneWidget);
+
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        // Let the sheet finish sliding up before tapping inside it.
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text(tr('maker_pick_title', locale)), findsOneWidget);
+        final kia = find.text('Hyundai / Kia / Genesis');
+        await tester.ensureVisible(kia);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(kia);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(gulf.scannedProfile, VehicleProfile.hyundaiKia);
+        expect(lamp(tester, 'airbag', locale).state, LampState.ok);
+        expect(
+          find.text(
+            tr(
+              'maker_chosen',
+              locale,
+            ).replaceAll('{maker}', 'Hyundai / Kia / Genesis'),
+          ),
+          findsOneWidget,
+        );
+        await unmount(tester);
+      });
+
       // ── 6d. Readings the car doesn't have ──
 
       testWidgets('[$lang] a reading the car does not provide shows "N/A", '

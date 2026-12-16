@@ -870,6 +870,62 @@ void main() {
     });
   });
 
+  group('VIN without mode 09', () {
+    // A Gulf-market car: the engine never answers 09 02.
+    SimCar gulfCar(Map<String, String> engine) => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: {'7E0': SimModule('7E8', engine)},
+    );
+
+    test('is read from the engine with 22 F190', () {
+      sim(gulfCar(const {'22F190': '014\n0: 62 F1 90 4B 4E 41\n1: 46 32 34 31 43 42 4B\n2: 35 31 32 33 34 35 36'}), (rig) {
+        expect(rig.drive(rig.adapter.getVin()), 'KNAF241CBK5123456');
+        // Live polling's set-up is back afterwards.
+        expect(rig.elm.header, '7DF');
+      });
+    });
+
+    test('falls back to KWP 1A 90 when 22 F190 is refused', () {
+      final car = gulfCar(const {
+        '22F190': '7F 22 11',
+        '1A90': '013\n0: 5A 90 4B 4E 41 46\n1: 32 34 31 43 42 4B 35\n2: 31 32 33 34 35 36',
+      });
+      sim(car, (rig) {
+        expect(rig.drive(rig.adapter.getVin()), 'KNAF241CBK5123456');
+      });
+    });
+
+    test('is null, not garbage, when nothing gives one', () {
+      sim(gulfCar(const {'22F190': '7F 22 31', '1A90': '7F 1A 11'}), (rig) {
+        expect(rig.drive(rig.adapter.getVin()), isNull);
+      });
+    });
+  });
+
+  group('maker chosen by the driver', () {
+    test('is used only when the VIN names no maker', () async {
+      final fake = FakeOBDAdapter();
+      addTearDown(fake.dispose);
+      OBDService.setTestAdapter(fake);
+      final obd = OBDService.instance;
+      expect(obd.profileFor(null), isNull);
+      await obd.chooseProfile(VehicleProfile.hyundaiKia);
+      expect(obd.profileFor(null), VehicleProfile.hyundaiKia);
+      // A readable VIN always wins over the choice.
+      expect(obd.profileFor('JTDKN3DU0A0123456'), VehicleProfile.toyota);
+      await obd.chooseProfile(null);
+      expect(obd.profileFor(null), isNull);
+    });
+
+    test('every profile has a name a driver would recognise', () {
+      for (final p in VehicleProfile.all) {
+        expect(p.label, isNot(p.id), reason: p.id);
+        expect(VehicleProfile.byId(p.id), p);
+      }
+    });
+  });
+
   group('discoverModules', () {
     SimCar unknownCar() => SimCar(
       protocol: '6',
@@ -2123,7 +2179,7 @@ void main() {
       await OBDService.instance.scanModules(null);
       expect(
         OBDLog.instance.pinned['Module scan']!.single,
-        contains('did not give a VIN'),
+        contains('gave no VIN'),
       );
       expect(OBDService.instance.diagnosticReport(), isNot(contains('6A0C5')));
     });

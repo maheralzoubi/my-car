@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'obd_adapter.dart';
 import 'obd_log.dart';
@@ -249,6 +250,49 @@ class OBDService {
     return _withPollingPaused<String?>(_adapter.getVin, null);
   }
 
+  // ── Which maker ─────────────────────────────────────────────────────────
+
+  static const _chosenKey = 'obd_chosen_profile';
+
+  VehicleProfile? _chosenProfile;
+  bool _chosenLoaded = false;
+
+  /// The maker the driver picked, for a car whose VIN cannot be read —
+  /// many Gulf-market cars never implement mode 09. Null when none.
+  VehicleProfile? get chosenProfile => _chosenProfile;
+
+  /// The maker profile for this car: from its [vin] when it decodes to
+  /// one, else the one the driver chose. A VIN always wins.
+  VehicleProfile? profileFor(String? vin) =>
+      VehicleProfile.forVin(vin) ?? _chosenProfile;
+
+  /// Reads the driver's earlier choice once; safe to call repeatedly.
+  Future<void> loadChosenProfile() async {
+    if (_chosenLoaded) return;
+    _chosenLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _chosenProfile ??= VehicleProfile.byId(prefs.getString(_chosenKey));
+    } catch (_) {} // no storage: the choice lasts this session only
+  }
+
+  /// Remembers [profile] as this car's maker (null forgets it).
+  Future<void> chooseProfile(VehicleProfile? profile) async {
+    _chosenProfile = profile;
+    _chosenLoaded = true;
+    OBDLog.instance.pin('Maker', [
+      profile == null
+          ? 'choice cleared'
+          : 'chosen by the driver: ${profile.id} (no readable VIN)',
+    ]);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      profile == null
+          ? await prefs.remove(_chosenKey)
+          : await prefs.setString(_chosenKey, profile.id);
+    } catch (_) {}
+  }
+
   /// Fault codes of the modules a standard scan never reaches (ABS, airbag,
   /// steering…), read one module at a time with the addresses of the maker
   /// decoded from [vin]. Empty when the maker has no [VehicleProfile], or
@@ -256,14 +300,15 @@ class OBDService {
   /// the result is simply unknown.
   Future<List<ModuleScanResult>> scanModules(String? vin) async {
     const title = 'Module scan';
-    final profile = VehicleProfile.forVin(vin);
+    final profile = profileFor(vin);
     if (!_initialized) return const [];
     // Only the maker part of the VIN goes into the shareable log.
     final wmi = vin == null || vin.length < 3 ? null : vin.substring(0, 3);
     if (profile == null) {
       OBDLog.instance.pin(title, [
         wmi == null
-            ? 'skipped: the car did not give a VIN (mode 09 PID 02)'
+            ? 'skipped: the car gave no VIN (09 02, 22 F190, 1A 90) and no '
+                  'maker was chosen'
             : 'skipped: no module addresses for maker "$wmi"',
       ]);
       return const [];
@@ -273,7 +318,9 @@ class OBDService {
       const <ModuleScanResult>[],
     );
     OBDLog.instance.pin(title, [
-      'maker "$wmi" → profile ${profile.id}',
+      wmi == null || VehicleProfile.forVin(vin) == null
+          ? 'profile ${profile.id}, chosen by the driver'
+          : 'maker "$wmi" → profile ${profile.id}',
       if (results.isEmpty) 'no module could be addressed',
       for (final r in results)
         '${r.module.name}: ${r.status.name}'
@@ -319,7 +366,7 @@ class OBDService {
     if (!_initialized) {
       return const CommandResult(CommandStatus.unreachable);
     }
-    final profile = VehicleProfile.forVin(vin);
+    final profile = profileFor(vin);
     if (profile?.centralLocking == null) {
       OBDLog.instance.pin(title, [
         profile == null
@@ -344,7 +391,7 @@ class OBDService {
   /// assume either way.
   Future<Map<CarLock, DoorLock>?> readLockStatus(String? vin) async {
     if (!_initialized) return null;
-    final profile = VehicleProfile.forVin(vin);
+    final profile = profileFor(vin);
     if (profile?.lockStatus == null) return null;
     return _withPollingPaused<Map<CarLock, DoorLock>?>(
       () => _adapter.readLockStatus(profile!),
@@ -363,7 +410,7 @@ class OBDService {
     if (!_initialized) {
       return const CommandResult(CommandStatus.unreachable);
     }
-    final profile = VehicleProfile.forVin(vin);
+    final profile = profileFor(vin);
     if (profile == null || !profile.modules.containsKey(module)) {
       return const CommandResult(CommandStatus.unsupported);
     }
@@ -384,7 +431,7 @@ class OBDService {
   Future<Map<int, List<int>>> readServiceData(String? vin) async {
     const title = 'Service data (raw)';
     if (!_initialized) return const {};
-    final profile = VehicleProfile.forVin(vin);
+    final profile = profileFor(vin);
     if (profile?.serviceData == null) return const {};
     final data = await _withPollingPaused<Map<int, List<int>>>(
       () => _adapter.readServiceData(profile!),
@@ -412,7 +459,7 @@ class OBDService {
   /// cannot deliver.
   Set<CarAction> availableActions(String? vin) {
     if (!_initialized) return const {};
-    return VehicleProfile.forVin(vin)?.actions.keys.toSet() ?? const {};
+    return profileFor(vin)?.actions.keys.toSet() ?? const {};
   }
 
   /// Runs one manufacturer action — hazards and horn, the windows, the
@@ -421,7 +468,7 @@ class OBDService {
     if (!_initialized) {
       return const CommandResult(CommandStatus.unreachable);
     }
-    final profile = VehicleProfile.forVin(vin);
+    final profile = profileFor(vin);
     if (profile == null || !profile.actions.containsKey(action)) {
       return const CommandResult(CommandStatus.unsupported);
     }

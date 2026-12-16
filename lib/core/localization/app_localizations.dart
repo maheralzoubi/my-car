@@ -126,6 +126,10 @@ class AppLocalizations {
           'the service intervals can be decoded correctly.',
       'service_data_copied': 'Service data copied.',
       'discover_modules': 'Discover modules',
+      'maker_unknown':
+          'The car did not give its VIN, so its maker is unknown. Tap to choose it — the airbag, ABS and lock need it.',
+      'maker_chosen': 'Maker: {maker} (chosen by you). Tap to change.',
+      'maker_pick_title': 'Which maker is this car?',
       'discover_title': 'Look for this car\'s modules?',
       'discover_body':
           'For cars whose module addresses are not known yet (Changan, Geely, Chery…). The app asks every diagnostic address whether a module is there, with a request that changes nothing, then asks each one its name. It takes about three minutes.\n\nBefore you start: car parked, engine off, ignition on, doors unlocked. You can stop at any time.',
@@ -1065,6 +1069,10 @@ class AppLocalizations {
           'ليُفكّ ترميز فترات الصيانة بشكل صحيح.',
       'service_data_copied': 'تم نسخ بيانات الصيانة.',
       'discover_modules': 'استكشاف الوحدات',
+      'maker_unknown':
+          'السيارة لم تعطِ رقم الشاصي (VIN)، فلا نعرف ماركتها. اضغط لاختيارها — الإيرباغ والـ ABS والقفل تحتاجها.',
+      'maker_chosen': 'الماركة: {maker} (اخترتها أنت). اضغط للتغيير.',
+      'maker_pick_title': 'ما ماركة هذه السيارة؟',
       'discover_title': 'البحث عن وحدات هذه السيارة؟',
       'discover_body':
           'للسيارات التي لا تُعرف عناوين وحداتها بعد (شانجان، جيلي، شيري…). يسأل التطبيق كل عنوان تشخيص هل فيه وحدة، بطلب لا يغيّر شيئًا، ثم يسأل كل وحدة عن اسمها. يستغرق نحو ثلاث دقائق.\n\nقبل البدء: السيارة متوقفة، المحرك مطفأ، والتشغيل (الإشعال) على وضع ON، والأبواب غير مقفلة. تقدر توقف البحث في أي وقت.',
