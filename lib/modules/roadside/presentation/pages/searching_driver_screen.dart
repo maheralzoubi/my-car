@@ -3,13 +3,17 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/theme/app_text_styles.dart';
+import '../../../../core/ui_kit/ui_kit.dart';
 import '../../data/models/service_type.dart';
 import '../bloc/roadside_bloc.dart';
 import '../bloc/roadside_event.dart';
 import '../bloc/roadside_state.dart';
+import '../widgets/roadside_ui.dart';
 import 'roadside_error_snackbar.dart';
 import 'tracking_screen.dart';
 
@@ -62,7 +66,8 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen>
       // Only a searching -> estimate transition (submit failed) means leave;
       // draft edits still in the queue when this screen opens don't.
       listenWhen: (prev, curr) =>
-          curr.phase != RoadsidePhase.estimate || prev.phase == RoadsidePhase.searching,
+          curr.phase != RoadsidePhase.estimate ||
+          prev.phase == RoadsidePhase.searching,
       listener: (context, state) {
         if (state.phase == RoadsidePhase.tracking) {
           Navigator.of(context).pushReplacement(
@@ -82,207 +87,80 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen>
       child: BlocBuilder<RoadsideBloc, RoadsideState>(
         builder: (context, state) {
           final service = state.selectedService;
-          final color = service?.color ?? AppColors.accentOrange;
+          final center =
+              state.customerLocation ?? const LatLng(24.7136, 46.6753);
 
           return Scaffold(
-            backgroundColor: AppColors.backgroundDark,
-            body: SafeArea(
-              child: Column(
-                children: [
-                  // Cancel bar
-                  Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
-                    child: Row(
-                      children: [
-                        const Spacer(),
-                        TextButton(
-                          // Waits for the backend (the idle listener pops);
-                          // also held until the request exists, so a cancel
-                          // can't race the create call.
-                          onPressed: _cancelling || state.isSubmitting
-                              ? null
-                              : () {
-                                  setState(() => _cancelling = true);
-                                  context
-                                      .read<RoadsideBloc>()
-                                      .add(const CancelRequest());
-                                },
-                          child: _cancelling
-                              ? SizedBox(
-                                  width: 16.r,
-                                  height: 16.r,
-                                  child: const CircularProgressIndicator(
-                                      strokeWidth: 2, color: AppColors.error),
-                                )
-                              : Text(context.tr('cancel'),
-                                  style: TextStyle(
-                                      color: AppColors.error,
-                                      fontSize: 14.sp)),
+            backgroundColor: KitColors.screen,
+            body: LayoutBuilder(
+              builder: (context, constraints) {
+                // The radar sits in the middle of the map area left above
+                // the sheet; the map is padded so the user's spot is there.
+                final mapBottom = constraints.maxHeight * 0.42;
+                return Stack(
+                  children: [
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: GoogleMap(
+                          initialCameraPosition: CameraPosition(
+                            target: center,
+                            zoom: 15,
+                          ),
+                          padding: EdgeInsets.only(bottom: mapBottom),
+                          zoomControlsEnabled: false,
+                          myLocationButtonEnabled: false,
+                          mapToolbarEnabled: false,
+                          style: roadsideDarkMapStyle,
                         ),
-                      ],
-                    ),
-                  ),
-
-                  const Spacer(),
-
-                  // Radar animation
-                  SizedBox(
-                    width: 240.w,
-                    height: 240.w,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Pulsing rings
-                        ...List.generate(3, (i) {
-                          return AnimatedBuilder(
-                            animation: _pulseCtrl,
-                            builder: (_, __) {
-                              final progress =
-                                  (_pulseCtrl.value + i / 3) % 1.0;
-                              final size = 60.w + progress * 160.w;
-                              return Opacity(
-                                opacity: (1 - progress) * 0.4,
-                                child: Container(
-                                  width: size,
-                                  height: size,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                        color: color, width: 2),
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        }),
-
-                        // Rotating dashes
-                        AnimatedBuilder(
-                          animation: _rotateCtrl,
-                          builder: (_, __) => Transform.rotate(
-                            angle: _rotateCtrl.value * 2 * pi,
-                            child: CustomPaint(
-                              size: Size(200.w, 200.w),
-                              painter: _RadarSweepPainter(color),
-                            ),
-                          ),
-                        ),
-
-                        // Center icon
-                        Container(
-                          width: 64.w,
-                          height: 64.w,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: color.withValues(alpha: 0.15),
-                            border: Border.all(
-                                color: color.withValues(alpha: 0.6),
-                                width: 2),
-                          ),
-                          child: Icon(
-                            service?.icon ?? Icons.car_repair,
-                            color: color,
-                            size: 28.r,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  SizedBox(height: 40.h),
-
-                  Text(
-                    context.tr('finding_nearest_driver'),
-                    style: TextStyle(
-                      color: AppColors.white,
-                      fontSize: 20.sp,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(height: 8.h),
-                  Text(
-                    'Looking for ${service?.label ?? 'roadside'} specialists\nnear your location',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppColors.textLight.withValues(alpha: 0.6),
-                      fontSize: 13.sp,
-                    ),
-                  ),
-
-                  SizedBox(height: 32.h),
-
-                  // Stats row
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 32.w),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        Expanded(
-                          child: _StatItem(
-                            value: '12',
-                            label: context.tr('drivers_online'),
-                            color: AppColors.accentCyan,
-                          ),
-                        ),
-                        Container(
-                            width: 1,
-                            height: 32.h,
-                            color: AppColors.outline.withValues(alpha: 0.3)),
-                        Expanded(
-                          child: _StatItem(
-                            value: '< 5 km',
-                            label: context.tr('search_radius_label'),
-                            color: AppColors.accentOrange,
-                          ),
-                        ),
-                        Container(
-                            width: 1,
-                            height: 32.h,
-                            color: AppColors.outline.withValues(alpha: 0.3)),
-                        Expanded(
-                          child: _StatItem(
-                            value: '~${service?.etaMinutes ?? 15} min',
-                            label: context.tr('avg_arrival'),
-                            color: color,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const Spacer(),
-
-                  // Bottom note
-                  Padding(
-                    padding:
-                        EdgeInsets.fromLTRB(24.w, 0, 24.w, 24.h),
-                    child: Container(
-                      padding: EdgeInsets.all(14.r),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceDarkElevated,
-                        borderRadius: BorderRadius.circular(14.r),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.info_outline_rounded,
-                              color: AppColors.accentCyan, size: 18.r),
-                          SizedBox(width: 10.w),
-                          Expanded(
-                            child: Text(
-                              'You will be notified as soon as a driver accepts your request. Average wait: 2–4 minutes.',
-                              style: TextStyle(
-                                  color: AppColors.textLight
-                                      .withValues(alpha: 0.7),
-                                  fontSize: 12.sp),
-                            ),
-                          ),
-                        ],
                       ),
                     ),
-                  ),
-                ],
-              ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      bottom: mapBottom,
+                      child: Center(
+                        child: _Radar(pulse: _pulseCtrl, rotate: _rotateCtrl),
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(12.w, 0, 12.w, 14.h),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _SearchCard(service: service),
+                              SizedBox(height: 8.h),
+                              KitButton(
+                                label: context.tr('cancel'),
+                                variant: KitButtonVariant.raised,
+                                isLoading: _cancelling,
+                                // Waits for the backend (the idle listener
+                                // pops); also held until the request exists,
+                                // so a cancel can't race the create call.
+                                onPressed: _cancelling || state.isSubmitting
+                                    ? null
+                                    : () {
+                                        setState(() => _cancelling = true);
+                                        context.read<RoadsideBloc>().add(
+                                          const CancelRequest(),
+                                        );
+                                      },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           );
         },
@@ -291,31 +169,186 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen>
   }
 }
 
-class _StatItem extends StatelessWidget {
-  final String value;
-  final String label;
-  final Color color;
+/// Orange pulses and sweep around the user's cyan dot.
+class _Radar extends StatelessWidget {
+  const _Radar({required this.pulse, required this.rotate});
 
-  const _StatItem({
-    required this.value,
-    required this.label,
-    required this.color,
-  });
+  final Animation<double> pulse;
+  final Animation<double> rotate;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(value,
-            style: TextStyle(
-                color: color, fontSize: 16.sp, fontWeight: FontWeight.bold)),
-        SizedBox(height: 4.h),
-        Text(label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                color: AppColors.textLight.withValues(alpha: 0.5),
-                fontSize: 11.sp)),
-      ],
+    const color = AppColors.accentOrange;
+    return ExcludeSemantics(
+      child: SizedBox.square(
+        dimension: 220.r,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ...List.generate(3, (i) {
+              return AnimatedBuilder(
+                animation: pulse,
+                builder: (_, _) {
+                  final progress = (pulse.value + i / 3) % 1.0;
+                  final size = 40.r + progress * 170.r;
+                  return Opacity(
+                    opacity: (1 - progress) * 0.5,
+                    child: Container(
+                      width: size,
+                      height: size,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: color, width: 2),
+                      ),
+                    ),
+                  );
+                },
+              );
+            }),
+            AnimatedBuilder(
+              animation: rotate,
+              builder: (_, _) => Transform.rotate(
+                angle: rotate.value * 2 * pi,
+                child: CustomPaint(
+                  size: Size.square(190.r),
+                  painter: const _RadarSweepPainter(color),
+                ),
+              ),
+            ),
+            // The user (cyan dot with a soft halo, as in the design).
+            Container(
+              width: 34.r,
+              height: 34.r,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.accentCyan.withValues(alpha: 0.18),
+              ),
+              alignment: Alignment.center,
+              child: Container(
+                width: 15.r,
+                height: 15.r,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.accentCyan,
+                  border: Border.all(color: KitColors.screen, width: 2.5),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The sheet card: title + service chip, copy, the three metrics, a note.
+class _SearchCard extends StatelessWidget {
+  const _SearchCard({required this.service});
+
+  final ServiceType? service;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = service;
+    final min = context.tr('rs_unit_min');
+    return KitCard(
+      color: KitColors.card.withValues(alpha: 0.96),
+      padding: EdgeInsets.fromLTRB(16.w, 14.h, 16.w, 14.h),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  liveRegion: true,
+                  child: Text(
+                    context.tr('finding_nearest_driver'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.title.copyWith(
+                      fontSize: 16.sp,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              if (s != null) ...[
+                SizedBox(width: 8.w),
+                Flexible(
+                  child: KitChip(
+                    s.localizedLabel(context),
+                    tone: KitTone.orange,
+                    icon: s.icon,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          SizedBox(height: 4.h),
+          Text(
+            s == null
+                ? context.tr('rs_looking_generic')
+                : trArgs(context, 'rs_looking_for', {
+                    'service': s.localizedLabel(context),
+                  }),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+          ),
+          SizedBox(height: 12.h),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: RoadsideInlineMetric(
+                  label: context.tr('avg_arrival'),
+                  value: '~${s?.etaMinutes ?? 15}',
+                  unit: min,
+                ),
+              ),
+              SizedBox(width: 8.w),
+              Expanded(
+                child: RoadsideInlineMetric(
+                  label: context.tr('search_radius_label'),
+                  value: '< 5',
+                  unit: context.tr('unit_km'),
+                ),
+              ),
+              SizedBox(width: 8.w),
+              Expanded(
+                child: RoadsideInlineMetric(
+                  label: context.tr('drivers_online'),
+                  value: '12',
+                  valueColor: AppColors.statusOk,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 12.h),
+          const Divider(height: 1, color: KitColors.line),
+          SizedBox(height: 10.h),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                color: AppColors.textSecondary,
+                size: 16.r,
+              ),
+              SizedBox(width: 8.w),
+              Expanded(
+                child: Text(
+                  context.tr('rs_notify_note'),
+                  style: AppTextStyles.caption.copyWith(fontSize: 11.5.sp),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -334,7 +367,7 @@ class _RadarSweepPainter extends CustomPainter {
         colors: [
           Colors.transparent,
           color.withValues(alpha: 0.0),
-          color.withValues(alpha: 0.3),
+          color.withValues(alpha: 0.28),
           color.withValues(alpha: 0.0),
         ],
         stops: const [0.0, 0.5, 0.9, 1.0],
@@ -345,6 +378,5 @@ class _RadarSweepPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _RadarSweepPainter old) =>
-      old.color != color;
+  bool shouldRepaint(covariant _RadarSweepPainter old) => old.color != color;
 }

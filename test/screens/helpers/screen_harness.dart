@@ -257,7 +257,9 @@ List<String> englishLeaks(WidgetTester tester, {Set<String> allow = const {}}) {
   final allowed = {
     'km',
     'obd',
-    'cardiag',
+    // The logo's Latin line (Brand.nameLatin) is part of the mark.
+    'miqdam',
+    'car',
     'elm',
     'vin',
     'dtc',

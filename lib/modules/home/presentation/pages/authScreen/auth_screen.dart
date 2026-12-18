@@ -5,9 +5,12 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../../core/app_services.dart';
 import '../../../../../core/auth/api_auth_repository.dart';
+import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/network/api_exception.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -100,8 +103,6 @@ class _AuthScreenState extends State<AuthScreen>
     }
   }
 
-  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
-
   /// Server-provided messages are shown as sent; transport and generic
   /// failures carry a localization key instead of fixed English.
   String _errorText(ApiException e) =>
@@ -114,22 +115,26 @@ class _AuthScreenState extends State<AuthScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0A1929),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
-        title: Text(
-          ctx.tr('forgot_password_title'),
-          style: const TextStyle(color: Colors.white),
+        backgroundColor: KitColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.r),
+          side: const BorderSide(color: KitColors.line),
         ),
+        icon: const KitIconBadge(Icons.lock_reset_rounded),
+        title: Text(ctx.tr('forgot_password_title'), style: AppTextStyles.title),
         content: Text(
           ctx.tr('forgot_password_unavailable'),
-          style: const TextStyle(color: Color(0xFFE8EAED)),
+          style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: Text(
               ctx.tr('ok'),
-              style: const TextStyle(color: Color(0xFF00D9FF)),
+              style: AppTextStyles.label.copyWith(
+                color: AppColors.accentCyan,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],
@@ -141,8 +146,21 @@ class _AuthScreenState extends State<AuthScreen>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(_errorText(error)),
-        backgroundColor: const Color(0xFFB3261E),
+        content: Row(
+          children: [
+            const Icon(Icons.error_outline_rounded, color: AppColors.white),
+            SizedBox(width: 10.w),
+            Expanded(
+              child: Text(
+                _errorText(error),
+                style: AppTextStyles.label.copyWith(color: AppColors.white),
+              ),
+            ),
+          ],
+        ),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+        backgroundColor: AppColors.error,
       ),
     );
   }
@@ -150,121 +168,73 @@ class _AuthScreenState extends State<AuthScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF0D0D0D), Color(0xFF0A1929)],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
+        navy: true,
         child: SafeArea(
-          child: Column(
-            children: [
-              _buildHeader(),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: EdgeInsets.all(20.r),
-                    child: Column(
-                      children: [
-                        _buildLogo(),
-                        SizedBox(height: 40.h),
-                        _buildTabBar(),
-                        SizedBox(height: 30.h),
-                        _buildTabContent(),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 24.h),
+            child: Column(
+              children: [
+                _buildLogo(),
+                SizedBox(height: 32.h),
+                _buildTabBar(),
+                SizedBox(height: 24.h),
+                _buildTabContent(),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildHeader() {
-    return const SizedBox.shrink();
-  }
-
+  /// App mark, wordmark and tagline (same look as the splash).
   Widget _buildLogo() {
     return Column(
       children: [
-        Container(
-          width: 80.w,
-          height: 80.h,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              colors: [Color(0xFF00D9FF), Color(0xFFFF6B35)],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF00D9FF).withValues(alpha: 0.3),
-                blurRadius: 20,
-                spreadRadius: 5,
-              ),
-            ],
-          ),
-          child: Icon(Icons.directions_car, size: 40.r, color: Colors.white),
-        ),
-        SizedBox(height: 20.h),
-        ShaderMask(
-          shaderCallback: (bounds) => const LinearGradient(
-            colors: [Color(0xFF00D9FF), Color(0xFFE8EAED)],
-          ).createShader(bounds),
-          child: Text(
-            'CARDIAG',
-            style: TextStyle(
-              fontSize: 32.sp,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-              letterSpacing: 4,
-            ),
-          ),
-        ),
-        SizedBox(height: 8.h),
+        MiqdamLogoTile(size: 72.r, glow: 0.3),
+        SizedBox(height: 16.h),
+        MiqdamWordmark(size: 32.sp),
+        SizedBox(height: 6.h),
         Text(
           context.tr('professional_vehicle_diagnostics'),
-          style: TextStyle(
-            fontSize: 14.sp,
-            color: const Color(0xFF00D9FF),
-            fontWeight: FontWeight.w300,
-            letterSpacing: _isArabic ? 0 : 1,
+          textAlign: TextAlign.center,
+          style: AppTextStyles.label.copyWith(
+            fontWeight: FontWeight.w400,
+            color: AppColors.textSecondary,
           ),
         ),
       ],
     );
   }
 
+  /// Segmented control: a card-colored track with a cyan pill on the
+  /// selected tab (dark text on cyan, like the primary button).
   Widget _buildTabBar() {
     return Container(
-      height: 50.h,
+      // At least 48 px tall on short phones.
+      height: (52.h).clamp(48.0, double.infinity),
+      padding: EdgeInsets.all(4.r),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(15.r),
-        border: Border.all(
-          color: const Color(0xFF00D9FF).withValues(alpha: 0.2),
-        ),
+        color: KitColors.card,
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(color: KitColors.line),
       ),
       child: TabBar(
         controller: _tabController,
         indicatorSize: TabBarIndicatorSize.tab,
         dividerHeight: 0,
         indicator: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF00D9FF), Color(0xFFFF6B35)],
-          ),
-          borderRadius: BorderRadius.circular(15.r),
+          color: AppColors.accentCyan,
+          borderRadius: BorderRadius.circular(14.r),
         ),
-        labelColor: Colors.white,
-        unselectedLabelColor: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-        labelStyle: TextStyle(
-          fontSize: 16.sp,
-          fontWeight: FontWeight.w700,
-          letterSpacing: _isArabic ? 0 : 1,
+        splashBorderRadius: BorderRadius.circular(14.r),
+        labelColor: AppColors.onAccent,
+        unselectedLabelColor: AppColors.textSecondary,
+        labelStyle: AppTextStyles.body.copyWith(fontWeight: FontWeight.w700),
+        unselectedLabelStyle: AppTextStyles.body.copyWith(
+          fontWeight: FontWeight.w500,
         ),
         tabs: [
           Tab(text: context.tr('login_tab')),
@@ -302,7 +272,7 @@ class _AuthScreenState extends State<AuthScreen>
               return null;
             },
           ),
-          SizedBox(height: 20.h),
+          SizedBox(height: 14.h),
           _buildTextField(
             controller: _loginPasswordController,
             label: context.tr('password'),
@@ -321,23 +291,28 @@ class _AuthScreenState extends State<AuthScreen>
               return null;
             },
           ),
-          SizedBox(height: 15.h),
+          SizedBox(height: 4.h),
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
               onPressed: _showForgotPassword,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.accentCyan,
+                minimumSize: const Size(44, 44),
+              ),
               child: Text(
                 context.tr('forgot_password'),
-                style: TextStyle(
-                  color: const Color(0xFF00D9FF),
-                  fontSize: 14.sp,
+                style: AppTextStyles.label.copyWith(
+                  color: AppColors.accentCyan,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
           ),
-          SizedBox(height: 30.h),
-          _buildGradientButton(
+          SizedBox(height: 20.h),
+          _buildSubmitButton(
             text: context.tr('login_tab'),
+            icon: Icons.login_rounded,
             onPressed: _isSubmitting ? null : _handleLogin,
             isLoading: _isSubmitting,
           ),
@@ -363,7 +338,7 @@ class _AuthScreenState extends State<AuthScreen>
                 return null;
               },
             ),
-            SizedBox(height: 20.h),
+            SizedBox(height: 14.h),
             _buildTextField(
               controller: _signupEmailController,
               label: context.tr('email'),
@@ -377,12 +352,14 @@ class _AuthScreenState extends State<AuthScreen>
                 return null;
               },
             ),
-            SizedBox(height: 20.h),
+            SizedBox(height: 14.h),
             _buildTextField(
               controller: _signupPhoneController,
               label: context.tr('phone'),
               icon: Icons.phone_outlined,
               keyboardType: TextInputType.phone,
+              // Phone numbers read left-to-right, also in Arabic.
+              ltrInput: true,
               validator: (value) {
                 if (value == null || value.isEmpty) {
                   return context.tr('enter_phone');
@@ -390,7 +367,7 @@ class _AuthScreenState extends State<AuthScreen>
                 return null;
               },
             ),
-            SizedBox(height: 20.h),
+            SizedBox(height: 14.h),
             _buildTextField(
               controller: _signupPasswordController,
               label: context.tr('password'),
@@ -410,7 +387,7 @@ class _AuthScreenState extends State<AuthScreen>
                 return null;
               },
             ),
-            SizedBox(height: 20.h),
+            SizedBox(height: 14.h),
             _buildTextField(
               controller: _signupConfirmPasswordController,
               label: context.tr('confirm_password'),
@@ -433,18 +410,22 @@ class _AuthScreenState extends State<AuthScreen>
                 return null;
               },
             ),
-            SizedBox(height: 30.h),
-            _buildGradientButton(
+            SizedBox(height: 24.h),
+            _buildSubmitButton(
               text: context.tr('signup_tab'),
+              icon: Icons.person_add_alt_rounded,
               onPressed: _isSubmitting ? null : _handleSignup,
               isLoading: _isSubmitting,
             ),
+            SizedBox(height: 8.h),
           ],
         ),
       ),
     );
   }
 
+  /// Card-styled field: #1C1B1F fill, hairline border, cyan when focused,
+  /// soft red on error.
   Widget _buildTextField({
     required TextEditingController controller,
     required String label,
@@ -452,108 +433,88 @@ class _AuthScreenState extends State<AuthScreen>
     TextInputType? keyboardType,
     bool isPassword = false,
     bool isPasswordVisible = false,
+    bool ltrInput = false,
     VoidCallback? onTogglePassword,
     String? Function(String?)? validator,
   }) {
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16.r),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    final critText = KitTone.crit.color;
     return TextFormField(
       controller: controller,
       obscureText: isPassword && !isPasswordVisible,
       keyboardType: keyboardType,
       validator: validator,
-      style: const TextStyle(color: Color(0xFFE8EAED)),
+      textDirection: ltrInput ? TextDirection.ltr : null,
+      cursorColor: AppColors.accentCyan,
+      style: AppTextStyles.body,
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(
-          color: const Color(0xFF00D9FF).withValues(alpha: 0.7),
+        labelStyle: AppTextStyles.body.copyWith(
+          color: AppColors.textSecondary,
         ),
-        prefixIcon: Icon(icon, color: const Color(0xFF00D9FF)),
+        floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+          (states) => AppTextStyles.label.copyWith(
+            color: states.contains(WidgetState.error)
+                ? critText
+                : states.contains(WidgetState.focused)
+                ? AppColors.accentCyan
+                : AppColors.textSecondary,
+          ),
+        ),
+        errorStyle: AppTextStyles.caption.copyWith(
+          fontSize: 12.sp,
+          color: critText,
+        ),
+        prefixIcon: Icon(icon, size: 20.r),
+        prefixIconColor: WidgetStateColor.resolveWith(
+          (states) => states.contains(WidgetState.focused)
+              ? AppColors.accentCyan
+              : AppColors.textSecondary,
+        ),
         suffixIcon: isPassword
             ? IconButton(
+                tooltip: context.tr(
+                  isPasswordVisible ? 'hide_password' : 'show_password',
+                ),
                 icon: Icon(
                   isPasswordVisible ? Icons.visibility : Icons.visibility_off,
-                  color: const Color(0xFF00D9FF).withValues(alpha: 0.7),
+                  size: 20.r,
+                  color: AppColors.textSecondary,
                 ),
                 onPressed: onTogglePassword,
               )
             : null,
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.05),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15.r),
-          borderSide: BorderSide(
-            color: const Color(0xFF00D9FF).withValues(alpha: 0.2),
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15.r),
-          borderSide: BorderSide(
-            color: const Color(0xFF00D9FF).withValues(alpha: 0.2),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15.r),
-          borderSide: const BorderSide(color: Color(0xFF00D9FF), width: 2),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15.r),
-          borderSide: const BorderSide(color: Color(0xFFFF1744)),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15.r),
-          borderSide: const BorderSide(color: Color(0xFFFF1744), width: 2),
-        ),
+        fillColor: KitColors.card,
+        contentPadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 16.h),
+        border: border(KitColors.line),
+        enabledBorder: border(KitColors.line),
+        focusedBorder: border(AppColors.accentCyan, 1.5),
+        errorBorder: border(AppColors.statusCritical.withValues(alpha: 0.7)),
+        focusedErrorBorder: border(AppColors.statusCritical, 1.5),
       ),
     );
   }
 
-  Widget _buildGradientButton({
+  Widget _buildSubmitButton({
     required String text,
+    required IconData icon,
     required VoidCallback? onPressed,
     bool isLoading = false,
   }) {
-    return Container(
-      width: double.infinity,
-      height: 56.h,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF00D9FF), Color(0xFFFF6B35)],
-        ),
-        borderRadius: BorderRadius.circular(15.r),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF00D9FF).withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ElevatedButton(
+    // KitButton's height scales with the screen (.h); keep a 44 px touch
+    // target on short phones.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: KitButton(
+        label: text,
+        icon: icon,
         onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-        ),
-        child: isLoading
-            ? SizedBox(
-                width: 22.r,
-                height: 22.r,
-                child: const CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  valueColor: AlwaysStoppedAnimation(Colors.white),
-                ),
-              )
-            : Text(
-                text,
-                style: TextStyle(
-                  fontSize: 16.sp,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: _isArabic ? 0 : 2,
-                  color: Colors.white,
-                ),
-              ),
+        isLoading: isLoading,
       ),
     );
   }

@@ -9,6 +9,24 @@ import '../../../../../core/services/dtc_history_service.dart';
 import '../../../../../core/services/dtc_repository.dart';
 import '../../../../../core/services/maintenance_service.dart';
 import '../../../../../core/services/obd_service.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
+
+// ── Bidi helper ───────────────────────────────────────────────────────────────
+
+final _arabicLetters = RegExp(
+  '[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]',
+);
+
+/// A reading made only of digits and Latin / symbol units ("91°C", "850 rpm",
+/// "12.5%", "35 kPa") is wrapped in a left-to-right isolate (U+2066…U+2069)
+/// inside right-to-left text; otherwise the bidi algorithm shows "91°C" as
+/// "C°91". Readings with an Arabic unit ("0 كم/س") already read correctly
+/// right-to-left and are left alone.
+String _ltrValue(String value, TextDirection direction) =>
+    direction == TextDirection.rtl && !_arabicLetters.hasMatch(value)
+    ? '\u2066$value\u2069'
+    : value;
 
 // ── DTC view model ─────────────────────────────────────────────────────────────
 
@@ -54,10 +72,6 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
 
   static const _filters = ['All', 'Engine', 'Chassis', 'Body', 'Network'];
 
-  static const Color _colCritical = Color(0xFFFF1744);
-  static const Color _colWarning = Color(0xFFFF6B35);
-  static const Color _colInfo = Color(0xFFFFD600);
-
   @override
   void initState() {
     super.initState();
@@ -80,9 +94,10 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     final device =
         OBDService.instance.connectedDeviceName ?? t('report_default_adapter');
     final now = DateTime.now();
-    final dateStr = '${now.year}-${now.month.toString().padLeft(2,'0')}-'
-        '${now.day.toString().padLeft(2,'0')} '
-        '${now.hour.toString().padLeft(2,'0')}:${now.minute.toString().padLeft(2,'0')}';
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')} '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
     final buf = StringBuffer();
     buf.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -94,26 +109,35 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
 
     // ── Fault codes ──────────────────────────────────────────────────────
     final confirmed = _dtcItems.where((i) => !i.isPending).toList();
-    final pending   = _dtcItems.where((i) =>  i.isPending).toList();
+    final pending = _dtcItems.where((i) => i.isPending).toList();
 
-    buf.writeln('── ${t('report_fault_codes').replaceAll('{n}', '${_dtcItems.length}')} ──────────────');
+    buf.writeln(
+      '── ${t('report_fault_codes').replaceAll('{n}', '${_dtcItems.length}')} ──────────────',
+    );
     if (_dtcItems.isEmpty) {
       buf.writeln('  ${t('report_no_codes')}');
     } else {
       for (final item in confirmed) {
-        buf.writeln('  [${t('severity_${item.severity}').toUpperCase()}] ${item.code}');
+        buf.writeln(
+          '  [${t('severity_${item.severity}').toUpperCase()}] ${item.code}',
+        );
         buf.writeln('    ${item.description}');
         if (item.freezeFrame.isNotEmpty) {
           buf.writeln('    ${t('report_freeze_frame')}');
-          item.freezeFrame.forEach((k, v) => buf.writeln(
-              '      ${_freezeFrameLabel(k)}: ${_freezeFrameValue(v)}'));
+          item.freezeFrame.forEach(
+            (k, v) => buf.writeln(
+              '      ${_freezeFrameLabel(k)}: ${_freezeFrameValue(v)}',
+            ),
+          );
         }
       }
       if (pending.isNotEmpty) {
         buf.writeln();
         buf.writeln('  ${t('report_pending_codes')}');
         for (final item in pending) {
-          buf.writeln('  [${t('report_pending_tag')}] ${item.code}  ${item.description}');
+          buf.writeln(
+            '  [${t('report_pending_tag')}] ${item.code}  ${item.description}',
+          );
         }
       }
     }
@@ -122,14 +146,14 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     if (_readiness != null && _readiness!.monitors.isNotEmpty) {
       buf.writeln();
       buf.writeln('── ${t('report_emissions')} ─────────────────────────');
-      buf.writeln('  ${t('report_mil_line')
-          .replaceAll('{state}', t(_readiness!.milOn ? 'report_on' : 'report_off'))
-          .replaceAll('{n}', '${_readiness!.dtcCount}')}');
+      buf.writeln(
+        '  ${t('report_mil_line').replaceAll('{state}', t(_readiness!.milOn ? 'report_on' : 'report_off')).replaceAll('{n}', '${_readiness!.dtcCount}')}',
+      );
       for (final m in _readiness!.monitors) {
         final status = switch (m.status) {
-          MonitorStatus.ready          => '✓ ${t('monitor_ready')}',
-          MonitorStatus.notReady       => '✗ ${t('monitor_not_ready')}',
-          MonitorStatus.notApplicable  => '⬜ ${t('monitor_na')}',
+          MonitorStatus.ready => '✓ ${t('monitor_ready')}',
+          MonitorStatus.notReady => '✗ ${t('monitor_not_ready')}',
+          MonitorStatus.notApplicable => '⬜ ${t('monitor_na')}',
         };
         buf.writeln('  $status  ${_monitorLabel(m.name)}');
       }
@@ -142,26 +166,30 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
       final val = v != null ? '${v.toStringAsFixed(1)} $unit' : t('monitor_na');
       buf.writeln('  $label: $val');
     }
+
     String bank(String key, int n) => t(key).replaceAll('{n}', '$n');
-    sensor(t('report_sensor_rpm'),      d.rpm,              t('report_unit_rpm'));
-    sensor(t('report_sensor_speed'),    d.speedKmh,         t('unit_kmh'));
-    sensor(t('report_sensor_coolant'),  d.coolantTempC,     '°C');
-    sensor(t('report_sensor_load'),     d.engineLoad,       '%');
-    sensor(t('report_sensor_throttle'), d.throttlePct,      '%');
-    sensor(t('report_sensor_fuel'),     d.fuelLevelPct,     '%');
-    sensor(t('report_sensor_battery'),  d.batteryVoltage,   'V');
-    sensor(t('report_sensor_oil'),      d.oilTempC,         '°C');
-    sensor(t('report_sensor_iat'),      d.intakeAirTempC,   '°C');
+    sensor(t('report_sensor_rpm'), d.rpm, t('report_unit_rpm'));
+    sensor(t('report_sensor_speed'), d.speedKmh, t('unit_kmh'));
+    sensor(t('report_sensor_coolant'), d.coolantTempC, '°C');
+    sensor(t('report_sensor_load'), d.engineLoad, '%');
+    sensor(t('report_sensor_throttle'), d.throttlePct, '%');
+    sensor(t('report_sensor_fuel'), d.fuelLevelPct, '%');
+    sensor(t('report_sensor_battery'), d.batteryVoltage, 'V');
+    sensor(t('report_sensor_oil'), d.oilTempC, '°C');
+    sensor(t('report_sensor_iat'), d.intakeAirTempC, '°C');
     sensor(bank('report_sensor_stft', 1), d.fuelTrimShortPct, '%');
-    sensor(bank('report_sensor_ltft', 1), d.fuelTrimLongPct,  '%');
-    if (d.fuelTrimShortB2 != null) sensor(bank('report_sensor_stft', 2), d.fuelTrimShortB2, '%');
-    if (d.fuelTrimLongB2  != null) sensor(bank('report_sensor_ltft', 2), d.fuelTrimLongB2,  '%');
-    String o2(int b, int s) => t('report_sensor_o2')
-        .replaceAll('{b}', '$b')
-        .replaceAll('{s}', '$s');
-    if (d.o2B1S1Voltage   != null) sensor(o2(1, 1),      d.o2B1S1Voltage,   'V');
-    if (d.o2B1S2Voltage   != null) sensor(o2(1, 2),      d.o2B1S2Voltage,   'V');
-    if (d.o2B2S1Voltage   != null) sensor(o2(2, 1),      d.o2B2S1Voltage,   'V');
+    sensor(bank('report_sensor_ltft', 1), d.fuelTrimLongPct, '%');
+    if (d.fuelTrimShortB2 != null) {
+      sensor(bank('report_sensor_stft', 2), d.fuelTrimShortB2, '%');
+    }
+    if (d.fuelTrimLongB2 != null) {
+      sensor(bank('report_sensor_ltft', 2), d.fuelTrimLongB2, '%');
+    }
+    String o2(int b, int s) =>
+        t('report_sensor_o2').replaceAll('{b}', '$b').replaceAll('{s}', '$s');
+    if (d.o2B1S1Voltage != null) sensor(o2(1, 1), d.o2B1S1Voltage, 'V');
+    if (d.o2B1S2Voltage != null) sensor(o2(1, 2), d.o2B1S2Voltage, 'V');
+    if (d.o2B2S1Voltage != null) sensor(o2(2, 1), d.o2B2S1Voltage, 'V');
 
     buf.writeln();
     buf.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -173,8 +201,9 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     await Share.share(
       buf.toString(),
       subject: subject,
-      sharePositionOrigin:
-          box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      sharePositionOrigin: box == null
+          ? null
+          : box.localToGlobal(Offset.zero) & box.size,
     );
   }
 
@@ -258,22 +287,24 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
       final lang = isArabic ? 'ar' : 'en';
       final noDescription = context.tr('dtc_no_description');
 
-      final items = await Future.wait(codes.map((raw) async {
-        // Codes prefixed with '~' are mode-07 pending codes.
-        final isPending = raw.startsWith('~');
-        final code = isPending ? raw.substring(1) : raw;
-        final desc = await _repo.getDtcDescription(code, languageCode: lang);
-        return _DtcItem(
-          code: code,
-          // Never repeat the bare code as its own description.
-          description: (desc == null || desc.trim().isEmpty)
-              ? noDescription
-              : desc,
-          system: _systemFromCode(code),
-          severity: _severityFromCode(code),
-          isPending: isPending,
-        );
-      }));
+      final items = await Future.wait(
+        codes.map((raw) async {
+          // Codes prefixed with '~' are mode-07 pending codes.
+          final isPending = raw.startsWith('~');
+          final code = isPending ? raw.substring(1) : raw;
+          final desc = await _repo.getDtcDescription(code, languageCode: lang);
+          return _DtcItem(
+            code: code,
+            // Never repeat the bare code as its own description.
+            description: (desc == null || desc.trim().isEmpty)
+                ? noDescription
+                : desc,
+            system: _systemFromCode(code),
+            severity: _severityFromCode(code),
+            isPending: isPending,
+          );
+        }),
+      );
 
       if (!mounted) return;
       setState(() => _dtcItems = items);
@@ -288,17 +319,20 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
         final ff = await OBDService.instance.getFreezeFrame();
         if (!mounted || ff.isEmpty) return;
         setState(() {
-          _dtcItems = _dtcItems.map((item) =>
-            item.isPending ? item :
-            _DtcItem(
-              code: item.code,
-              description: item.description,
-              system: item.system,
-              severity: item.severity,
-              isPending: item.isPending,
-              freezeFrame: ff,
-            ),
-          ).toList();
+          _dtcItems = _dtcItems
+              .map(
+                (item) => item.isPending
+                    ? item
+                    : _DtcItem(
+                        code: item.code,
+                        description: item.description,
+                        system: item.system,
+                        severity: item.severity,
+                        isPending: item.isPending,
+                        freezeFrame: ff,
+                      ),
+              )
+              .toList();
         });
       }
     } catch (e) {
@@ -323,8 +357,31 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
       // correct) because the engine is running — tell the user how to retry.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.tr('failed_clear_codes_hint')),
-          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: KitColors.raised,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14.r),
+            side: BorderSide(color: KitTone.crit.solid.withValues(alpha: 0.5)),
+          ),
+          content: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.error_outline_rounded,
+                color: KitTone.crit.color,
+                size: 20.r,
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Text(
+                  context.tr('failed_clear_codes_hint'),
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+              ),
+            ],
+          ),
           duration: const Duration(seconds: 8),
         ),
       );
@@ -377,26 +434,28 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     }
   }
 
-  Color _severityColor(String severity) {
-    switch (severity) {
-      case 'critical':
-        return _colCritical;
-      case 'info':
-        return _colInfo;
-      default:
-        return _colWarning;
-    }
-  }
+  /// Severity → design tone: critical = red, warning = yellow, info = cyan.
+  KitTone _severityTone(String severity) => switch (severity) {
+    'critical' => KitTone.crit,
+    'warning' => KitTone.warn,
+    _ => KitTone.cyan,
+  };
 
-  IconData _severityIcon(String severity) {
-    switch (severity) {
-      case 'critical':
-        return Icons.error;
-      case 'info':
-        return Icons.info;
-      default:
-        return Icons.warning;
-    }
+  IconData _severityIcon(String severity) => switch (severity) {
+    'critical' => Icons.error_outline_rounded,
+    'warning' => Icons.warning_amber_rounded,
+    _ => Icons.info_outline_rounded,
+  };
+
+  /// "3 أكواد" / "3 codes" — Arabic needs the dual and the 11+ form.
+  String _countLabel(int n) {
+    final key = switch (n) {
+      1 => 'dtc_codes_count_one',
+      2 => 'dtc_codes_count_two',
+      >= 3 && <= 10 => 'dtc_codes_count_few',
+      _ => 'dtc_codes_count_many',
+    };
+    return context.tr(key).replaceAll('{n}', '$n');
   }
 
   // ── Filtering ─────────────────────────────────────────────────────────────
@@ -408,25 +467,26 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
+  bool get _showData => !_loading && _errorMessage == null;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.backgroundDark, AppColors.backgroundDarkBlue],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
             children: [
-              _buildHeader(),
-              if (!_loading && _errorMessage == null) _buildSummary(),
-              if (_readiness != null && _readiness!.monitors.isNotEmpty) _buildReadinessMonitors(),
-              _buildFilters(),
+              _buildTopBar(),
+              Padding(
+                padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 12.h),
+                child: KitHeader(
+                  context.tr('diagnostic_codes'),
+                  trailing: _showData ? _countChip() : null,
+                ),
+              ),
               Expanded(child: _buildBody()),
+              if (_dtcItems.isNotEmpty) _buildExportBar(),
             ],
           ),
         ),
@@ -434,53 +494,48 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     );
   }
 
-  Widget _buildHeader() {
+  Widget _countChip() {
+    final n = _dtcItems.length;
+    final tone = n == 0
+        ? KitTone.ok
+        : _dtcItems.any((d) => d.severity == 'critical')
+        ? KitTone.crit
+        : KitTone.warn;
+    return KitChip(_countLabel(n), tone: tone);
+  }
+
+  Widget _buildTopBar() {
     return Padding(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsets.fromLTRB(12.w, 8.h, 12.w, 4.h),
       child: Row(
         children: [
-          IconButton(
-            icon: Icon(Icons.arrow_back, color: AppColors.accentCyan),
+          _TopBarButton(
+            icon: Icons.arrow_back,
+            tooltip: context.tr('back'),
             onPressed: () => Navigator.pop(context),
-          ),
-          Flexible(
-            child: Text(
-              context.tr('diagnostic_codes'),
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 22.sp,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textLight,
-              ),
-            ),
           ),
           const Spacer(),
           if (_loading || _clearing)
             Padding(
-              padding: EdgeInsetsDirectional.only(end: 8.w),
-              child: SizedBox(
-                width: 20.r,
-                height: 20.r,
-                child: CircularProgressIndicator(
+              padding: EdgeInsetsDirectional.only(end: 12.w),
+              child: SizedBox.square(
+                dimension: 18.r,
+                child: const CircularProgressIndicator(
                   color: AppColors.accentCyan,
                   strokeWidth: 2,
                 ),
               ),
             ),
-          IconButton(
-            icon: Icon(Icons.refresh, color: AppColors.accentCyan),
+          _TopBarButton(
+            icon: Icons.refresh,
+            tooltip: context.tr('scan_again'),
             onPressed: _loading ? null : _fetchDtcs,
           ),
           if (_dtcItems.isNotEmpty) ...[
-            Builder(
-              builder: (shareContext) => IconButton(
-                icon: Icon(Icons.share_outlined, color: AppColors.accentCyan),
-                onPressed: () => _exportReport(shareContext),
-                tooltip: context.tr('export_report'),
-              ),
-            ),
-            IconButton(
-              icon: Icon(Icons.clear_all, color: AppColors.accentCyan),
+            SizedBox(width: 8.w),
+            _TopBarButton(
+              icon: Icons.clear_all,
+              tooltip: context.tr('clear_codes_action'),
               onPressed: _clearing ? null : _showClearDialog,
             ),
           ],
@@ -489,271 +544,32 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     );
   }
 
-  Widget _buildSummary() {
-    final confirmed = _dtcItems.where((d) => !d.isPending).length;
-    final pending   = _dtcItems.where((d) =>  d.isPending).length;
-    final critical  = _dtcItems.where((d) => d.severity == 'critical').length;
-
-    return Container(
-      margin: EdgeInsets.symmetric(horizontal: 20.w, vertical: 10.h),
-      padding: EdgeInsets.all(20.r),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppColors.white.withValues(alpha: 0.05),
-            AppColors.white.withValues(alpha: 0.02),
-          ],
-        ),
-        border: Border.all(
-            color: AppColors.accentCyan.withValues(alpha: 0.2)),
-        borderRadius: BorderRadius.circular(20.r),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _summaryItem(context.tr('dtc_confirmed'), confirmed, _colCritical),
-          _summaryItem(context.tr('dtc_pending'), pending, const Color(0xFFFFD600)),
-          _summaryItem(context.tr('severity_critical'), critical, _colWarning),
-        ],
-      ),
-    );
-  }
-
-  Widget _summaryItem(String label, int count, Color color) {
-    return Column(
-      children: [
-        Text(
-          '$count',
-          style: TextStyle(
-            fontSize: 32.sp,
-            fontWeight: FontWeight.w900,
-            color: color,
-          ),
-        ),
-        SizedBox(height: 5.h),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.sp,
-            color: AppColors.textLight.withValues(alpha: 0.7),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildReadinessMonitors() {
-    return Container(
-      margin: EdgeInsets.symmetric(horizontal: 20.w, vertical: 4.h),
-      padding: EdgeInsets.all(16.r),
-      decoration: BoxDecoration(
-        color: AppColors.white.withValues(alpha: 0.03),
-        border: Border.all(color: AppColors.accentCyan.withValues(alpha: 0.2)),
-        borderRadius: BorderRadius.circular(16.r),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.checklist_rtl, color: AppColors.accentCyan, size: 16.r),
-              SizedBox(width: 8.w),
-              Text(
-                context.tr('emissions_readiness'),
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.accentCyan,
-                  letterSpacing: 0.5,
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 10.h),
-          // MIL + DTC count row
-          Row(
-            children: [
-              _milBadge(_readiness!.milOn),
-              SizedBox(width: 10.w),
-              Text(
-                _readiness!.dtcCount == 1
-                    ? context.tr('dtc_stored_one')
-                    : context.tr('dtcs_stored')
-                        .replaceAll('{n}', '${_readiness!.dtcCount}'),
-                style: TextStyle(fontSize: 12.sp, color: AppColors.textLight.withValues(alpha: 0.7)),
-              ),
-            ],
-          ),
-          SizedBox(height: 12.h),
-          // Monitor rows — two per line
-          ...(() {
-            final monitors = _readiness!.monitors;
-            final rows = <Widget>[];
-            for (var i = 0; i < monitors.length; i += 2) {
-              rows.add(Row(
-                children: [
-                  Expanded(child: _monitorTile(monitors[i])),
-                  SizedBox(width: 8.w),
-                  if (i + 1 < monitors.length)
-                    Expanded(child: _monitorTile(monitors[i + 1]))
-                  else
-                    const Expanded(child: SizedBox()),
-                ],
-              ));
-              if (i + 2 < monitors.length) rows.add(SizedBox(height: 6.h));
-            }
-            return rows;
-          })(),
-        ],
-      ),
-    );
-  }
-
-  Widget _milBadge(bool on) {
-    final color = on ? const Color(0xFFFF1744) : const Color(0xFF00E676);
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        border: Border.all(color: color),
-        borderRadius: BorderRadius.circular(8.r),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(on ? Icons.warning_amber_rounded : Icons.check_circle_outline,
-              color: color, size: 13.r),
-          SizedBox(width: 4.w),
-          Text(
-            context.tr(on ? 'mil_on' : 'mil_off'),
-            style: TextStyle(fontSize: 11.sp, color: color, fontWeight: FontWeight.w700),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _monitorTile(ReadinessMonitor m) {
-    final Color color;
-    final IconData icon;
-    final String label;
-    switch (m.status) {
-      case MonitorStatus.ready:
-        color = const Color(0xFF00E676);
-        icon  = Icons.check_circle;
-        label = context.tr('monitor_ready');
-        break;
-      case MonitorStatus.notReady:
-        color = const Color(0xFFFF6B35);
-        icon  = Icons.cancel;
-        label = context.tr('monitor_not_ready');
-        break;
-      case MonitorStatus.notApplicable:
-        color = Colors.white24;
-        icon  = Icons.remove_circle_outline;
-        label = context.tr('monitor_na');
-        break;
-    }
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 7.h),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.06),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-        borderRadius: BorderRadius.circular(10.r),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 14.r),
-          SizedBox(width: 6.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _monitorLabel(m.name),
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    color: AppColors.textLight.withValues(alpha: m.isApplicable ? 0.9 : 0.4),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: TextStyle(fontSize: 9.sp, color: color),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilters() {
-    return SizedBox(
-      height: 50.h,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 5.h),
-        itemCount: _filters.length,
-        itemBuilder: (_, i) {
-          final f = _filters[i];
-          final sel = f == _selectedFilter;
-          return GestureDetector(
-            onTap: () => setState(() => _selectedFilter = f),
-            child: Container(
-              margin: EdgeInsetsDirectional.only(end: 10.w),
-              padding: EdgeInsets.symmetric(horizontal: 20.w),
-              decoration: BoxDecoration(
-                gradient: sel
-                    ? const LinearGradient(
-                        colors: [AppColors.accentCyan, AppColors.accentOrange])
-                    : null,
-                color: sel ? null : AppColors.white.withValues(alpha: 0.05),
-                border: Border.all(
-                  color: sel
-                      ? AppColors.transparent
-                      : AppColors.accentCyan.withValues(alpha: 0.2),
-                ),
-                borderRadius: BorderRadius.circular(25.r),
-              ),
-              child: Center(
-                child: Text(
-                  _systemLabel(f),
-                  style: TextStyle(
-                    fontSize: 14.sp,
-                    fontWeight: FontWeight.w600,
-                    color: sel ? AppColors.white : AppColors.textLight,
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   Widget _buildBody() {
     if (_loading) return _buildLoading();
     if (_errorMessage == 'not_connected') return _buildNotConnected();
     if (_errorMessage != null) return _buildError();
-    if (_filtered.isEmpty) return _buildEmpty();
     return _buildList();
   }
+
+  // ── States ────────────────────────────────────────────────────────────────
 
   Widget _buildLoading() {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          CircularProgressIndicator(color: AppColors.accentCyan),
-          SizedBox(height: 20.h),
+          SizedBox.square(
+            dimension: 40.r,
+            child: const CircularProgressIndicator(
+              color: AppColors.accentCyan,
+              strokeWidth: 3,
+            ),
+          ),
+          SizedBox(height: 16.h),
           Text(
             context.tr('reading_codes'),
-            style: TextStyle(fontSize: 14.sp, color: AppColors.textLight),
+            textAlign: TextAlign.center,
+            style: AppTextStyles.label.copyWith(color: AppColors.textSecondary),
           ),
         ],
       ),
@@ -761,86 +577,62 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
   }
 
   Widget _buildNotConnected() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.bluetooth_disabled,
-              size: 80.r, color: Colors.redAccent.withValues(alpha: 0.5)),
-          SizedBox(height: 20.h),
-          Text(
-            context.tr('no_obd_connected'),
-            style: TextStyle(fontSize: 18.sp, color: AppColors.textLight),
-          ),
-          SizedBox(height: 10.h),
-          Text(
-            context.tr('connect_elm_first'),
-            style: TextStyle(
-              fontSize: 14.sp,
-              color: AppColors.textLight.withValues(alpha: 0.5),
-            ),
-          ),
-          SizedBox(height: 24.h),
-          ElevatedButton(
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.connectionscreen),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentCyan,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12.r)),
-            ),
-            child: Text(context.tr('go_to_connection')),
-          ),
-        ],
+    return _StateView(
+      icon: Icons.bluetooth_disabled_rounded,
+      tone: KitTone.crit,
+      title: context.tr('no_obd_connected'),
+      message: context.tr('connect_elm_first'),
+      action: KitButton(
+        label: context.tr('go_to_connection'),
+        icon: Icons.bluetooth_searching_rounded,
+        onPressed: () =>
+            Navigator.pushNamed(context, AppRoutes.connectionscreen),
       ),
     );
   }
 
   Widget _buildError() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.error_outline,
-              size: 80.r, color: Colors.redAccent.withValues(alpha: 0.5)),
-          SizedBox(height: 20.h),
-          Text(
-            context.tr('failed_read_codes'),
-            style: TextStyle(fontSize: 18.sp, color: AppColors.textLight),
-          ),
-          SizedBox(height: 24.h),
-          ElevatedButton(
-            onPressed: _fetchDtcs,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentCyan,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12.r)),
-            ),
-            child: Text(context.tr('retry')),
-          ),
-        ],
+    return _StateView(
+      icon: Icons.error_outline_rounded,
+      tone: KitTone.crit,
+      title: context.tr('failed_read_codes'),
+      action: KitButton(
+        label: context.tr('retry'),
+        icon: Icons.replay_rounded,
+        onPressed: _fetchDtcs,
       ),
     );
   }
 
   Widget _buildEmpty() {
-    return Center(
+    final filteredOut = _dtcItems.isNotEmpty;
+    return KitCard(
+      padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 28.h),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.check_circle_outline,
-              size: 80.r,
-              color: const Color(0xFF00E676).withValues(alpha: 0.5)),
-          SizedBox(height: 20.h),
-          Text(
-            context.tr('no_codes_found'),
-            style: TextStyle(fontSize: 18.sp, color: AppColors.textLight),
+          KitIconBadge(
+            filteredOut
+                ? Icons.filter_alt_off_outlined
+                : Icons.check_circle_outline_rounded,
+            tone: filteredOut ? KitTone.neutral : KitTone.ok,
+            size: 56,
+            bordered: !filteredOut,
           ),
-          SizedBox(height: 8.h),
+          SizedBox(height: 14.h),
           Text(
-            context.tr('no_stored_codes'),
-            style: TextStyle(
-              fontSize: 14.sp,
-              color: AppColors.textLight.withValues(alpha: 0.5),
+            context.tr(filteredOut ? 'dtc_filter_empty' : 'no_codes_found'),
+            textAlign: TextAlign.center,
+            style: AppTextStyles.title,
+          ),
+          SizedBox(height: 6.h),
+          Text(
+            context.tr(
+              filteredOut ? 'dtc_filter_empty_sub' : 'no_stored_codes',
+            ),
+            textAlign: TextAlign.center,
+            style: AppTextStyles.label.copyWith(
+              fontWeight: FontWeight.w400,
+              color: AppColors.textSecondary,
             ),
           ),
         ],
@@ -848,201 +640,424 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     );
   }
 
+  // ── Data ──────────────────────────────────────────────────────────────────
+
   Widget _buildList() {
-    return ListView.builder(
-      padding: EdgeInsets.all(20.r),
-      itemCount: _filtered.length,
-      itemBuilder: (_, i) => _buildCodeItem(_filtered[i], i),
+    final items = _filtered;
+    final gap = SizedBox(height: 12.h);
+    // Horizontal insets are applied per block (not on the list) so the
+    // filter chip row can scroll edge to edge.
+    Widget inset(Widget child) => Padding(
+      padding: EdgeInsets.symmetric(horizontal: 20.w),
+      child: child,
+    );
+    return ListView(
+      padding: EdgeInsets.only(bottom: 20.h),
+      children: [
+        inset(_buildSummary()),
+        if (_readiness != null && _readiness!.monitors.isNotEmpty) ...[
+          gap,
+          inset(_buildReadinessMonitors()),
+        ],
+        if (_dtcItems.isNotEmpty) ...[gap, _buildFilters()],
+        gap,
+        if (items.isEmpty)
+          inset(_buildEmpty())
+        else
+          for (var i = 0; i < items.length; i++)
+            Padding(
+              padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 12.h),
+              child: _buildCodeItem(items[i], i),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildSummary() {
+    final confirmed = _dtcItems.where((d) => !d.isPending).length;
+    final pending = _dtcItems.where((d) => d.isPending).length;
+    final critical = _dtcItems.where((d) => d.severity == 'critical').length;
+
+    Widget metric(String label, int count, KitTone tone) => Expanded(
+      child: KitMetric(
+        label: label,
+        value: '$count',
+        compact: true,
+        valueColor: count > 0 ? tone.color : AppColors.textLight,
+      ),
+    );
+
+    return Row(
+      children: [
+        metric(context.tr('dtc_confirmed'), confirmed, KitTone.warn),
+        SizedBox(width: 8.w),
+        metric(context.tr('dtc_pending'), pending, KitTone.cyan),
+        SizedBox(width: 8.w),
+        metric(context.tr('severity_critical'), critical, KitTone.crit),
+      ],
+    );
+  }
+
+  Widget _buildReadinessMonitors() {
+    final readiness = _readiness!;
+    final monitors = readiness.monitors;
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const KitIconBadge(Icons.checklist_rtl_rounded, size: 36),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Text(
+                  context.tr('emissions_readiness'),
+                  style: AppTextStyles.label.copyWith(
+                    fontSize: 15.sp,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 12.h),
+          Wrap(
+            spacing: 8.w,
+            runSpacing: 6.h,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              KitChip(
+                context.tr(readiness.milOn ? 'mil_on' : 'mil_off'),
+                tone: readiness.milOn ? KitTone.crit : KitTone.ok,
+                icon: readiness.milOn
+                    ? Icons.warning_amber_rounded
+                    : Icons.check_circle_outline_rounded,
+              ),
+              Text(
+                readiness.dtcCount == 1
+                    ? context.tr('dtc_stored_one')
+                    : context
+                          .tr('dtcs_stored')
+                          .replaceAll('{n}', '${readiness.dtcCount}'),
+                style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+              ),
+            ],
+          ),
+          SizedBox(height: 12.h),
+          // Monitor tiles — two per line.
+          for (var i = 0; i < monitors.length; i += 2) ...[
+            if (i > 0) SizedBox(height: 6.h),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _monitorTile(monitors[i])),
+                  SizedBox(width: 6.w),
+                  Expanded(
+                    child: i + 1 < monitors.length
+                        ? _monitorTile(monitors[i + 1])
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _monitorTile(ReadinessMonitor m) {
+    final (KitTone tone, String status) = switch (m.status) {
+      MonitorStatus.ready => (KitTone.ok, context.tr('monitor_ready')),
+      MonitorStatus.notReady => (KitTone.warn, context.tr('monitor_not_ready')),
+      MonitorStatus.notApplicable => (
+        KitTone.neutral,
+        context.tr('monitor_na'),
+      ),
+    };
+    final applicable = m.status != MonitorStatus.notApplicable;
+    final dot = applicable ? tone.solid : AppColors.textMuted;
+    return MergeSemantics(
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+        decoration: BoxDecoration(
+          color: const Color(0x0AFFFFFF), // white 4%, as the lamp tiles
+          borderRadius: BorderRadius.circular(12.r),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 8.r,
+              height: 8.r,
+              decoration: BoxDecoration(
+                color: dot,
+                shape: BoxShape.circle,
+                boxShadow: applicable
+                    ? [BoxShadow(color: dot, blurRadius: 6.r)]
+                    : null,
+              ),
+            ),
+            SizedBox(width: 8.w),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _monitorLabel(m.name),
+                    style: AppTextStyles.caption.copyWith(
+                      fontSize: 12.sp,
+                      fontWeight: FontWeight.w600,
+                      color: applicable
+                          ? AppColors.textLight
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    status,
+                    style: AppTextStyles.caption.copyWith(
+                      color: applicable ? tone.color : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilters() {
+    // A plain horizontal scroll (not a ListView) so the code list stays the
+    // only vertical list on screen. It spans the full screen width and
+    // scrolls under the edges; the 20px inset lines the first / last chip up
+    // with the cards.
+    return SingleChildScrollView(
+      key: const Key('dtc_filter_row'),
+      scrollDirection: Axis.horizontal,
+      padding: EdgeInsets.symmetric(horizontal: 20.w),
+      child: Row(
+        children: [
+          for (var i = 0; i < _filters.length; i++) ...[
+            if (i > 0) SizedBox(width: 6.w),
+            _FilterChip(
+              label: _systemLabel(_filters[i]),
+              selected: _filters[i] == _selectedFilter,
+              onTap: () => setState(() => _selectedFilter = _filters[i]),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _openDetail(_DtcItem item) {
+    Navigator.pushNamed(
+      context,
+      AppRoutes.codeDetail,
+      arguments: {
+        'code': item.code,
+        'title': item.description,
+        'title_ar': item.description,
+        'severity': item.severity,
+        'system': item.system,
+        'system_ar': _systemLabel(item.system),
+        'description': item.description,
+        'description_ar': item.description,
+        'pending': item.isPending,
+      },
     );
   }
 
   Widget _buildCodeItem(_DtcItem item, int index) {
-    final color = _severityColor(item.severity);
+    final tone = _severityTone(item.severity);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0.0, end: 1.0),
       duration: Duration(milliseconds: 300 + index * 80),
       builder: (_, v, child) => Opacity(
         opacity: v,
-        child: Transform.translate(offset: Offset(40 * (1 - v), 0), child: child),
-      ),
-      child: GestureDetector(
-        onTap: () => Navigator.pushNamed(
-          context,
-          AppRoutes.codeDetail,
-          arguments: {
-            'code': item.code,
-            'title': item.description,
-            'title_ar': item.description,
-            'severity': item.severity,
-            'system': item.system,
-            'system_ar': _systemLabel(item.system),
-            'description': item.description,
-            'description_ar': item.description,
-            'pending': item.isPending,
-          },
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - v)),
+          child: child,
         ),
-        child: Container(
-          margin: EdgeInsets.only(bottom: 15.h),
-          padding: EdgeInsets.all(20.r),
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.03),
-            border: Border.all(color: color.withValues(alpha: 0.3)),
-            borderRadius: BorderRadius.circular(20.r),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _codeChip(item.code, color),
-                  SizedBox(width: 10.w),
-                  _systemChip(item.system),
-                  if (item.isPending) ...[
-                    SizedBox(width: 8.w),
-                    Container(
-                      padding: EdgeInsets.symmetric(horizontal: 7.w, vertical: 3.h),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFD600).withValues(alpha: 0.15),
-                        border: Border.all(color: const Color(0xFFFFD600)),
-                        borderRadius: BorderRadius.circular(6.r),
+      ),
+      child: KitCard(
+        onTap: () => _openDetail(item),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        item.code,
+                        textDirection: TextDirection.ltr,
+                        style: AppTextStyles.headline.copyWith(fontSize: 18.sp),
                       ),
-                      child: Text(
-                        context.tr('dtc_pending'),
-                        style: TextStyle(
-                          fontSize: 9.sp,
-                          color: const Color(0xFFFFD600),
-                          fontWeight: FontWeight.w700,
+                      SizedBox(width: 8.w),
+                      Flexible(child: KitChip(_systemLabel(item.system))),
+                    ],
+                  ),
+                ),
+                SizedBox(width: 8.w),
+                Flexible(
+                  child: KitChip(
+                    context.tr('severity_${item.severity}'),
+                    tone: tone,
+                    icon: _severityIcon(item.severity),
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(height: 8.h),
+            Text(
+              item.description,
+              style: AppTextStyles.label.copyWith(
+                fontSize: 14.sp,
+                fontWeight: FontWeight.w400,
+                height: 1.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            if (item.freezeFrame.isNotEmpty) ...[
+              SizedBox(height: 10.h),
+              _freezeFrame(item.freezeFrame),
+            ],
+            SizedBox(height: 10.h),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: KitChip(
+                    context.tr(
+                      item.isPending ? 'dtc_pending' : 'dtc_confirmed',
+                    ),
+                    tone: item.isPending ? KitTone.cyan : KitTone.neutral,
+                    icon: item.isPending
+                        ? Icons.hourglass_top_rounded
+                        : Icons.push_pin_outlined,
+                  ),
+                ),
+                SizedBox(width: 8.w),
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          context.tr('view_details'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.label.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.accentCyan,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                  const Spacer(),
-                  Icon(_severityIcon(item.severity), color: color, size: 24.r),
-                ],
-              ),
-              SizedBox(height: 12.h),
-              Text(
-                item.description,
-                style: TextStyle(
-                  fontSize: 14.sp,
-                  color: AppColors.textLight.withValues(alpha: 0.85),
-                  height: 1.4,
-                ),
-              ),
-              // Freeze frame snapshot ────────────────────────────────────────
-              if (item.freezeFrame.isNotEmpty) ...[
-                SizedBox(height: 12.h),
-                Container(
-                  padding: EdgeInsets.all(12.r),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.03),
-                    borderRadius: BorderRadius.circular(10.r),
-                    border: Border.all(
-                      color: AppColors.accentCyan.withValues(alpha: 0.2),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.camera_alt_outlined,
-                              color: AppColors.accentCyan, size: 13.r),
-                          SizedBox(width: 5.w),
-                          Text(
-                            context.tr('freeze_frame_title'),
-                            style: TextStyle(
-                              fontSize: 10.sp,
-                              color: AppColors.accentCyan,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: 8.h),
-                      Wrap(
-                        spacing: 8.w,
-                        runSpacing: 6.h,
-                        children: item.freezeFrame.entries.map((e) =>
-                          Container(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: 10.w, vertical: 4.h),
-                            decoration: BoxDecoration(
-                              color: AppColors.accentCyan.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(6.r),
-                            ),
-                            child: Text(
-                              '${_freezeFrameLabel(e.key)}: '
-                              '${_freezeFrameValue(e.value)}',
-                              style: TextStyle(
-                                fontSize: 11.sp,
-                                color: AppColors.textLight.withValues(alpha: 0.85),
-                              ),
-                            ),
-                          ),
-                        ).toList(),
+                      SizedBox(width: 4.w),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        color: AppColors.accentCyan,
+                        size: 16.r,
                       ),
                     ],
                   ),
                 ),
               ],
-              SizedBox(height: 12.h),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Text(
-                    context.tr('view_details'),
-                    style: TextStyle(
-                      fontSize: 13.sp,
-                      color: AppColors.accentCyan,
-                      fontWeight: FontWeight.w600,
-                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Sensor snapshot stored by the ECU when the fault was set (mode 02).
+  Widget _freezeFrame(Map<String, String> frame) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(12.r),
+      decoration: BoxDecoration(
+        color: const Color(0x0AFFFFFF), // white 4%
+        borderRadius: BorderRadius.circular(14.r),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.photo_camera_outlined,
+                color: AppColors.accentCyan,
+                size: 14.r,
+              ),
+              SizedBox(width: 6.w),
+              Expanded(
+                child: Text(
+                  context.tr('freeze_frame_title'),
+                  style: AppTextStyles.caption.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.accentCyan,
                   ),
-                  SizedBox(width: 5.w),
-                  Icon(Icons.arrow_forward,
-                      color: AppColors.accentCyan, size: 16.r),
-                ],
+                ),
               ),
             ],
           ),
-        ),
+          SizedBox(height: 8.h),
+          Wrap(
+            spacing: 6.w,
+            runSpacing: 6.h,
+            children: [
+              for (final e in frame.entries)
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 10.w,
+                    vertical: 4.h,
+                  ),
+                  decoration: BoxDecoration(
+                    color: KitTone.neutral.soft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text.rich(
+                    TextSpan(
+                      text: '${_freezeFrameLabel(e.key)}  ',
+                      style: AppTextStyles.caption,
+                      children: [
+                        TextSpan(
+                          text: _ltrValue(
+                            _freezeFrameValue(e.value),
+                            Directionality.of(context),
+                          ),
+                          style: AppTextStyles.caption.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
-  Widget _codeChip(String code, Color color) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.2),
-        border: Border.all(color: color),
-        borderRadius: BorderRadius.circular(8.r),
-      ),
-      child: Text(
-        code,
-        style: TextStyle(
-          fontSize: 14.sp,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  Widget _systemChip(String system) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
-      decoration: BoxDecoration(
-        color: AppColors.accentCyan.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8.r),
-      ),
-      child: Text(
-        _systemLabel(system),
-        style: TextStyle(
-          fontSize: 11.sp,
-          color: AppColors.accentCyan,
-          fontWeight: FontWeight.w600,
+  Widget _buildExportBar() {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20.w, 4.h, 20.w, 12.h),
+      child: Builder(
+        builder: (shareContext) => KitButton(
+          label: context.tr('export_report'),
+          variant: KitButtonVariant.ghost,
+          icon: Icons.share_outlined,
+          onPressed: () => _exportReport(shareContext),
         ),
       ),
     );
@@ -1053,34 +1068,193 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
   void _showClearDialog() {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.r)),
-        title: Text(context.tr('clear_codes'),
-            style: const TextStyle(color: AppColors.textLight)),
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.r),
+          side: const BorderSide(color: KitColors.line),
+        ),
+        icon: const KitIconBadge(
+          Icons.delete_sweep_outlined,
+          tone: KitTone.crit,
+          size: 48,
+        ),
+        title: Text(
+          context.tr('clear_codes'),
+          textAlign: TextAlign.center,
+          style: AppTextStyles.title,
+        ),
         content: Text(
           context.tr('clear_codes_content'),
-          style: const TextStyle(color: AppColors.textLight),
+          textAlign: TextAlign.center,
+          style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
         ),
+        actionsPadding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.tr('cancel'),
-                style: const TextStyle(color: AppColors.accentCyan)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _clearCodes();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentOrange,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10.r)),
-            ),
-            child: Text(context.tr('clear')),
+          Row(
+            children: [
+              Expanded(
+                child: KitButton(
+                  label: context.tr('cancel'),
+                  variant: KitButtonVariant.raised,
+                  compact: true,
+                  onPressed: () => Navigator.pop(dialogContext),
+                ),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: KitButton(
+                  label: context.tr('clear'),
+                  variant: KitButtonVariant.orange,
+                  compact: true,
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    _clearCodes();
+                  },
+                ),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ── Local pieces ──────────────────────────────────────────────────────────────
+
+/// 44px round icon button on the card color (back / rescan / clear).
+class _TopBarButton extends StatelessWidget {
+  const _TopBarButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon, size: 22.r),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        foregroundColor: AppColors.accentCyan,
+        disabledForegroundColor: AppColors.textMuted,
+        backgroundColor: KitColors.card,
+        minimumSize: const Size.square(44),
+        side: const BorderSide(color: KitColors.line),
+      ),
+    );
+  }
+}
+
+/// System filter: cyan pill when selected, grey otherwise, on a 44px-high
+/// touch target.
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = selected ? KitTone.cyan : KitTone.neutral;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(
+            widthFactor: 1,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 7.h),
+              decoration: BoxDecoration(
+                color: tone.soft,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: selected
+                      ? AppColors.accentCyan.withValues(alpha: 0.35)
+                      : Colors.transparent,
+                ),
+              ),
+              child: Text(
+                label,
+                style: AppTextStyles.label.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: selected ? tone.color : AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Centered icon + title + message + action, for the not-connected and
+/// error states.
+class _StateView extends StatelessWidget {
+  const _StateView({
+    required this.icon,
+    required this.tone,
+    required this.title,
+    this.message,
+    required this.action,
+  });
+
+  final IconData icon;
+  final KitTone tone;
+  final String title;
+  final String? message;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
+        child: KitCard(
+          padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 28.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              KitIconBadge(icon, tone: tone, size: 64, bordered: true),
+              SizedBox(height: 16.h),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: AppTextStyles.title,
+              ),
+              if (message != null) ...[
+                SizedBox(height: 6.h),
+                Text(
+                  message!,
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w400,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+              SizedBox(height: 20.h),
+              action,
+            ],
+          ),
+        ),
       ),
     );
   }

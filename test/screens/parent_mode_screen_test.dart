@@ -112,6 +112,15 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('the default limit is real text, not a faint hint', (
+      tester,
+    ) async {
+      await _pump(tester);
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.controller?.text, '100');
+      await unmount(tester);
+    });
+
     testWidgets('raising the limit above the current speed hides it', (
       tester,
     ) async {

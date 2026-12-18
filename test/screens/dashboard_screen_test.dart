@@ -3,11 +3,13 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:mycar/core/constants/app_colors.dart';
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/localization/app_localizations.dart';
 import 'package:mycar/core/services/maintenance_service.dart';
 import 'package:mycar/core/services/obd_service.dart';
 import 'package:mycar/core/services/trip_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/dashboardScreen/dashboard_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/dashboardScreen/obd_gauge.dart';
 
@@ -23,6 +25,13 @@ class _DieselFakeAdapter extends FakeOBDAdapter {
     monitors: [],
     compressionIgnition: true,
   );
+}
+
+/// [FakeOBDAdapter] whose readiness reply says the MIL is on.
+class _MilOnFakeAdapter extends FakeOBDAdapter {
+  @override
+  Future<ReadinessResult> getReadinessMonitors() async =>
+      const ReadinessResult(milOn: true, dtcCount: 1, monitors: []);
 }
 
 /// [FakeOBDAdapter] that also reports a VIN.
@@ -219,7 +228,9 @@ void main() {
       const OBDLiveData(o2B1S1Voltage: 0.62, lambdaB1S1: 1.0),
     );
 
-    expect(live(find.text('0.62V')), findsOneWidget);
+    // Value and unit are separate texts (same thin gap in every tile).
+    expect(live(find.text('0.62')), findsOneWidget);
+    expect(live(find.text('V')), findsWidgets);
     expect(live(find.textContaining('λ')), findsNothing);
   });
 
@@ -242,7 +253,8 @@ void main() {
     expect(live(find.text('14.9')), findsOneWidget);
     expect(live(find.text('Rail Press.')), findsOneWidget);
     expect(live(find.text('30.0')), findsOneWidget);
-    expect(live(find.text('80°C')), findsOneWidget);
+    expect(live(find.text('80')), findsOneWidget);
+    expect(live(find.text('°C')), findsWidgets);
     expect(live(find.text('Throttle')), findsNothing);
     expect(live(find.text('Timing')), findsNothing);
     expect(live(find.text('STFT B1')), findsNothing);
@@ -320,8 +332,7 @@ void main() {
   // ══ Fixes: navigation, maintenance, localization, lamps, layout ══════════
 
   group('fixes', () {
-    const cyan = Color(0xFF00D9FF);
-    const lampOn = Color(0xFFFF6B35);
+    const cyan = AppColors.brandPrimary;
     const locales = [en, ar];
 
     setUpAll(loadAppFonts);
@@ -369,15 +380,23 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
     }
 
-    bool lit(WidgetTester tester, String key, Locale locale) {
-      final label = tester.widget<Text>(
-        find.descendant(
-          of: find.byType(GridView),
-          matching: find.text(tr(key, locale)),
-        ),
-      );
-      return label.style?.color == lampOn;
-    }
+    /// The warning-lamp tile labelled [key] (in the lamp grid).
+    KitLampTile lamp(WidgetTester tester, String key, Locale locale) =>
+        tester.widget<KitLampTile>(
+          find.ancestor(
+            of: find.descendant(
+              of: find.byType(GridView),
+              matching: find.text(tr(key, locale)),
+            ),
+            matching: find.byType(KitLampTile),
+          ),
+        );
+
+    /// Whether the lamp [key] is lit (warning or critical).
+    bool lit(WidgetTester tester, String key, Locale locale) => {
+      LampState.warn,
+      LampState.crit,
+    }.contains(lamp(tester, key, locale).state);
 
     Color? iconColor(WidgetTester tester, IconData icon) =>
         tester.widget<Icon>(find.byIcon(icon).last).color;
@@ -555,8 +574,13 @@ void main() {
         ]) {
           expect(find.text(tr(key, locale)), findsWidgets, reason: key);
         }
+        // Health card: score ring + its label.
+        expect(find.text(tr('dash_health_excellent', locale)), findsOneWidget);
         expect(
-          find.text('100%  ${tr('dash_health_excellent', locale)}'),
+          find.descendant(
+            of: find.byType(KitHealthRing),
+            matching: find.text('100'),
+          ),
           findsOneWidget,
         );
         expect(find.text(tr('dash_drive_eco', locale)), findsOneWidget);
@@ -621,8 +645,24 @@ void main() {
           find.byKey(const ValueKey('dash_lamps_limited_note')),
           findsOneWidget,
         );
-        expect(find.text(tr('dash_lamp_na', locale)), findsNWidgets(5));
+        // Exactly those five read "N/A" (grey, not-readable tile, spoken
+        // as N/A), and the legend says what grey means.
+        final naTiles = tester
+            .widgetList<KitLampTile>(find.byType(KitLampTile))
+            .where((t) => t.state == LampState.unavailable)
+            .toList();
+        expect(naTiles, hasLength(5));
+        for (final t in naTiles) {
+          expect(t.semanticsValue, tr('dash_lamp_na', locale));
+        }
+        expect(find.text(tr('dash_lamp_na', locale)), findsOneWidget);
         expect(lit(tester, 'airbag', locale), isFalse);
+        expect(
+          lamp(tester, 'airbag', locale).state,
+          LampState.unavailable,
+          reason: 'never OK',
+        );
+        expect(lamp(tester, 'check_engine', locale).state, LampState.ok);
 
         // Tapping an N/A lamp explains why instead of doing nothing.
         await tester.ensureVisible(na('airbag'));
@@ -644,6 +684,190 @@ void main() {
         expect(na('airbag'), findsNothing,
             reason: 'a lamp with a reported code is readable, not "N/A"');
         expect(na('abs'), findsOneWidget);
+        await unmount(tester);
+      });
+
+      // ── 6c. Modules read on their own address (maker profile) ──
+
+      testWidgets('[$lang] a module scan makes ABS / airbag readable: no '
+          'codes → OK, its codes light the lamp; unread modules stay "N/A"', (
+        tester,
+      ) async {
+        Finder na(String key) => find.byKey(ValueKey('dash_lamp_na_$key'));
+
+        final toyota = FakeOBDAdapter()
+          ..vinToReturn = 'JTDKN3DU0A0123456'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.abs, ModuleScanStatus.read, [
+              'C1201',
+              '~C0035',
+            ]),
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+            ModuleScanResult(VehicleModule.steering, ModuleScanStatus.noReply),
+          ];
+        addTearDown(toyota.dispose);
+        await mountConnected(tester, locale: locale, adapter: toyota);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(toyota.scannedProfile, VehicleProfile.toyota);
+        // ABS: lit by the module's own (maker-specific) codes.
+        expect(lit(tester, 'abs', locale), isTrue);
+        expect(na('abs'), findsNothing);
+        // Airbag: read and clean → a real OK.
+        expect(lamp(tester, 'airbag', locale).state, LampState.ok);
+        expect(na('airbag'), findsNothing);
+        // Steering didn't answer, body isn't in the profile, traction is
+        // never claimed from the ABS module.
+        for (final key in ['steering', 'body', 'traction']) {
+          expect(na(key), findsOneWidget, reason: key);
+        }
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] a module lamp offers to clear its own codes, '
+          'warns first, and re-reads the module afterwards', (tester) async {
+        final toyota = FakeOBDAdapter()
+          ..vinToReturn = 'JTDKN3DU0A0123456'
+          ..clearModuleResult = const CommandResult(CommandStatus.done)
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.abs, ModuleScanStatus.read, [
+              'C1201',
+            ]),
+          ];
+        addTearDown(toyota.dispose);
+        await mountConnected(tester, locale: locale, adapter: toyota);
+        await tester.pump(const Duration(seconds: 1));
+
+        // Open the ABS lamp's code sheet, from the lamp tile itself.
+        final absTile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('abs', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(absTile);
+        await tester.pump();
+        await tester.tap(absTile);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.textContaining('C1201'), findsWidgets);
+        // The button itself, not its label: the label sits inside a larger
+        // tap target and the sheet must not be scrolled to reach it.
+        final clear = find.ancestor(
+          of: find.text(tr('clear_module', locale)),
+          matching: find.byType(KitButton),
+        );
+        expect(clear, findsOneWidget);
+        // The sheet's contents lay out beyond the test viewport, so drive
+        // the button through its callback rather than a tap; what matters
+        // here is that it exists, is enabled, and is wired to this module.
+        tester.widget<KitButton>(clear).onPressed!();
+        await tester.pump(const Duration(seconds: 1));
+
+        // It must say what clearing does before doing it.
+        expect(find.text(tr('clear_module_title', locale)), findsOneWidget);
+        expect(toyota.clearedModules, isEmpty);
+
+        await tester.tap(find.widgetWithText(TextButton, tr('cancel', locale)));
+        await tester.pump(const Duration(seconds: 1));
+        expect(toyota.clearedModules, isEmpty);
+
+        // Confirming sends it, for the module whose lamp was tapped.
+        final scansBefore = toyota.scanModulesCalls;
+        tester.widget<KitButton>(clear).onPressed!();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(
+          find.widgetWithText(TextButton, tr('clear_module', locale)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(toyota.clearedModules, [VehicleModule.abs]);
+        // The module is re-read rather than assumed clean.
+        expect(toyota.scanModulesCalls, greaterThan(scansBefore));
+        await tester.pump(const Duration(seconds: 9));
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] a maker without a profile is not scanned and keeps '
+          'the "N/A" lamps', (tester) async {
+        final changan = FakeOBDAdapter()
+          ..vinToReturn = 'LS5A3DKE0NA000001'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+          ];
+        addTearDown(changan.dispose);
+        await mountConnected(tester, locale: locale, adapter: changan);
+        await tester.pump(const Duration(seconds: 1));
+        expect(changan.scannedProfile, isNull);
+        expect(
+          find.byKey(const ValueKey('dash_lamp_na_airbag')),
+          findsOneWidget,
+        );
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] a car that gives no VIN asks for its maker, and '
+          'the modules are scanned with the one chosen', (tester) async {
+        final gulf = FakeOBDAdapter()
+          ..vinToReturn = null
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+          ];
+        addTearDown(gulf.dispose);
+        await mountConnected(tester, locale: locale, adapter: gulf);
+        await tester.pump(const Duration(seconds: 1));
+
+        // Not scanned blind, and not silently skipped either: it asks.
+        expect(gulf.scannedProfile, isNull);
+        final card = find.text(tr('maker_unknown', locale));
+        expect(card, findsOneWidget);
+
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        // Let the sheet finish sliding up before tapping inside it.
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text(tr('maker_pick_title', locale)), findsOneWidget);
+        final kia = find.text('Hyundai / Kia / Genesis');
+        await tester.ensureVisible(kia);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(kia);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(gulf.scannedProfile, VehicleProfile.hyundaiKia);
+        expect(lamp(tester, 'airbag', locale).state, LampState.ok);
+        expect(
+          find.text(
+            tr(
+              'maker_chosen',
+              locale,
+            ).replaceAll('{maker}', 'Hyundai / Kia / Genesis'),
+          ),
+          findsOneWidget,
+        );
+        await unmount(tester);
+      });
+
+      // ── 6d. Readings the car doesn't have ──
+
+      testWidgets('[$lang] a reading the car does not provide shows "N/A", '
+          'one that just has not arrived shows "--"', (tester) async {
+        await mountConnected(tester, locale: locale);
+        fake.emitLiveData(const OBDLiveData(
+          rpm: 800,
+          coolantTempC: 90,
+          unsupported: {OBDReading.oilTemp, OBDReading.o2B2S1},
+        ));
+        await tester.pump();
+        final na = find.byKey(const ValueKey('live_tile_na'));
+        expect(na, findsNWidgets(2));
+        for (final t in tester.widgetList<Text>(na)) {
+          expect(t.data, tr('dash_lamp_na', locale));
+        }
+        // Fuel level: no value yet, but not ruled out.
+        expect(find.text('--'), findsWidgets);
         await unmount(tester);
       });
 
@@ -728,6 +952,299 @@ void main() {
         await unmount(tester);
       });
 
+      // ── 8b. Manual disconnect, check-engine lamp, units, partial rows ──
+
+      testWidgets('[$lang] a manual disconnect clears the live readings '
+          'instead of freezing them; a reconnect starts from "--"', (
+        tester,
+      ) async {
+        Finder rpmGauge() => find.widgetWithText(OBDGauge, 'RPM');
+        await mountConnected(tester, locale: locale);
+        fake.emitLiveData(
+          const OBDLiveData(rpm: 2500, speedKmh: 80, batteryVoltage: 14.1),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(
+          find.descendant(of: rpmGauge(), matching: find.text('2500')),
+          findsOneWidget,
+        );
+        expect(find.text('14.1'), findsOneWidget);
+
+        await OBDService.instance.disconnect();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text(tr('obd_not_connected', locale)), findsOneWidget);
+        expect(find.text('2500'), findsNothing);
+        expect(find.text('80'), findsNothing);
+        expect(find.text('14.1'), findsNothing);
+        expect(
+          find.descendant(of: rpmGauge(), matching: find.text('--')),
+          findsOneWidget,
+        );
+
+        // Reconnecting doesn't bring the pre-disconnect readings back.
+        await OBDService.instance.initialize(MockBluetoothDevice());
+        await tester.pump();
+        expect(find.text('2500'), findsNothing);
+        await tester.pump(const Duration(seconds: 1));
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] check engine is lit whenever the MIL is on or a '
+          'confirmed P-code exists, and its sheet lists the codes', (
+        tester,
+      ) async {
+        Finder lampTile(String key) => find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr(key, locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        Finder inSheet(String text) => find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.text(text),
+        );
+        Future<void> openCheckEngine() async {
+          await tester.ensureVisible(lampTile('check_engine'));
+          await tester.tap(lampTile('check_engine'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+        }
+
+        // P0420 belongs to the Exhaust lamp: the cluster's MIL is on for it,
+        // so check engine must not read OK next to it.
+        fake.dtcsToReturn = ['P0420'];
+        await mountConnected(tester, locale: locale);
+        expect(lit(tester, 'exhaust', locale), isTrue);
+        expect(lit(tester, 'check_engine', locale), isTrue);
+        await openCheckEngine();
+        expect(inSheet('P0420'), findsOneWidget);
+        await unmount(tester);
+
+        // A residual code (no dedicated lamp) is what its sheet lists.
+        await OBDService.instance.disconnect();
+        fake.dtcsToReturn = ['P0016', 'P0420'];
+        await mountConnected(tester, locale: locale);
+        expect(lit(tester, 'check_engine', locale), isTrue);
+        await openCheckEngine();
+        expect(inSheet('P0016'), findsOneWidget);
+        expect(inSheet('P0420'), findsNothing);
+        await unmount(tester);
+
+        // A pending code with its own lamp and the MIL off: that lamp
+        // warns, check engine stays OK (the MIL isn't on for it yet).
+        await OBDService.instance.disconnect();
+        fake.dtcsToReturn = ['~P0420'];
+        await mountConnected(tester, locale: locale);
+        expect(lit(tester, 'exhaust', locale), isTrue);
+        expect(lamp(tester, 'check_engine', locale).state, LampState.ok);
+        await unmount(tester);
+
+        // MIL on (readiness) with only a network code: still lit, and the
+        // sheet explains it with the confirmed code.
+        await OBDService.instance.disconnect();
+        final milOn = _MilOnFakeAdapter()..dtcsToReturn = ['U0100'];
+        addTearDown(milOn.dispose);
+        await mountConnected(tester, locale: locale, adapter: milOn);
+        expect(lit(tester, 'mil', locale), isTrue);
+        expect(lit(tester, 'check_engine', locale), isTrue);
+        await openCheckEngine();
+        expect(inSheet('U0100'), findsOneWidget);
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] check engine and MAF stay OK without a code '
+          'or the MIL, whatever the live values', (tester) async {
+        await mountConnected(tester, locale: locale);
+        // Hot intake air, high revs and knock retard: none is a stored
+        // fault, and none may latch the lamp.
+        fake.emitLiveData(const OBDLiveData(
+          rpm: 6800,
+          intakeAirTempC: 72,
+          timingAdvanceDeg: -14,
+          mapKpa: 230, // turbo boost
+        ));
+        await tester.pump();
+        await tester.pump();
+        expect(lamp(tester, 'check_engine', locale).state, LampState.ok);
+        expect(lamp(tester, 'maf_sensor', locale).state, LampState.ok);
+        fake.emitLiveData(const OBDLiveData(
+          rpm: 800,
+          intakeAirTempC: 35,
+          timingAdvanceDeg: 8,
+          mapKpa: 35,
+        ));
+        await tester.pump();
+        await tester.pump();
+        expect(lamp(tester, 'check_engine', locale).state, LampState.ok);
+        expect(lamp(tester, 'maf_sensor', locale).state, LampState.ok);
+        await tester.pump(const Duration(seconds: 1));
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] units: speed / distance are localized, symbol '
+          'units stay LTR with the same gap as every other tile', (
+        tester,
+      ) async {
+        await mountConnected(tester, locale: locale);
+        fake.emitLiveData(
+          const OBDLiveData(
+            rpm: 2150,
+            speedKmh: 64,
+            coolantTempC: 91,
+            intakeAirTempC: 32,
+            batteryVoltage: 13.9,
+            mapKpa: 42,
+            oilTempC: 95,
+            o2B1S1Voltage: 0.62,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        final speedGauge = find.widgetWithText(
+          OBDGauge,
+          tr('dash_speed', locale),
+        );
+        expect(
+          find.descendant(
+            of: speedGauge,
+            matching: find.text(tr('unit_kmh', locale)),
+          ),
+          findsOneWidget,
+        );
+        if (lang == 'ar') {
+          expect(tr('unit_kmh', locale), 'كم/س');
+          expect(find.text('km/h'), findsNothing);
+          // Trip card distance unit too.
+          expect(find.textContaining('km/h'), findsNothing);
+        }
+        // Never pre-joined ("13.9V", "32°C", "42 kPa"): the number and the
+        // symbol are separate LTR texts.
+        for (final joined in ['13.9V', '32°C', '95°C', '42 kPa', '0.62V']) {
+          expect(find.text(joined), findsNothing, reason: joined);
+        }
+        for (final value in ['13.9', '32', '91', '42', '95', '0.62']) {
+          expect(find.text(value), findsOneWidget, reason: value);
+        }
+        for (final unit in ['V', '°C', 'kPa']) {
+          final texts = tester.widgetList<Text>(find.text(unit));
+          expect(texts, isNotEmpty, reason: unit);
+          for (final t in texts) {
+            expect(t.textDirection, TextDirection.ltr, reason: unit);
+          }
+        }
+        // Same gap between value and unit in each tile.
+        double gap(String value, String unit) {
+          final v = tester.getRect(find.text(value));
+          final u = tester.getRect(
+            find.descendant(
+              of: find
+                  .ancestor(of: find.text(value), matching: find.byType(Row))
+                  .first,
+              matching: find.text(unit),
+            ),
+          );
+          return u.left - v.right;
+        }
+
+        final gaps = [
+          gap('13.9', 'V'),
+          gap('32', '°C'),
+          gap('91', '°C'),
+          gap('42', 'kPa'),
+        ];
+        expect(gaps.first, greaterThan(0));
+        for (final g in gaps) {
+          expect(g, moreOrLessEquals(gaps.first, epsilon: 0.01));
+        }
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] partial live-data rows fill the width (no empty '
+          'slot), connected and disconnected', (tester) async {
+        Finder liveTile(String key) => find
+            .ancestor(
+              of: find.text(tr(key, locale)),
+              matching: find.byType(KitCard),
+            )
+            .first;
+        void expectFullRows() {
+          final coolant = tester.getRect(liveTile('dash_coolant'));
+          final battery = tester.getRect(liveTile('battery'));
+          final rowLeft = coolant.left < battery.left
+              ? coolant.left
+              : battery.left;
+          final rowRight = coolant.right > battery.right
+              ? coolant.right
+              : battery.right;
+          // MAP + Timing (no rail pressure reported) share the full row.
+          final map = tester.getRect(liveTile('dash_map'));
+          final timing = tester.getRect(liveTile('timing'));
+          final left = map.left < timing.left ? map.left : timing.left;
+          final right = map.right > timing.right ? map.right : timing.right;
+          expect(left, moreOrLessEquals(rowLeft, epsilon: 0.5));
+          expect(right, moreOrLessEquals(rowRight, epsilon: 0.5));
+          expect(map.width, greaterThan(coolant.width * 1.3));
+        }
+
+        await mountConnected(tester, locale: locale);
+        fake.emitLiveData(
+          const OBDLiveData(
+            rpm: 900,
+            mapKpa: 40,
+            timingAdvanceDeg: 10,
+            fuelTrimShortB2: 2,
+            fuelTrimLongB2: -1,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expectFullRows();
+        // Bank-2 trims (two tiles) fill their row too.
+        final b2s = tester.getRect(
+          find
+              .ancestor(
+                of: find.text('STFT B2'),
+                matching: find.byType(KitCard),
+              )
+              .first,
+        );
+        final b2l = tester.getRect(
+          find
+              .ancestor(
+                of: find.text('LTFT B2'),
+                matching: find.byType(KitCard),
+              )
+              .first,
+        );
+        final coolant = tester.getRect(liveTile('dash_coolant'));
+        expect(b2s.width, greaterThan(coolant.width * 1.3));
+        expect(b2l.width, moreOrLessEquals(b2s.width, epsilon: 0.5));
+        // With rail pressure reported the row has three equal tiles.
+        fake.emitLiveData(
+          const OBDLiveData(
+            mapKpa: 40,
+            timingAdvanceDeg: 10,
+            fuelRailPressureKpa: 12000,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(
+          tester.getRect(liveTile('dash_map')).width,
+          moreOrLessEquals(coolant.width, epsilon: 0.5),
+        );
+        await unmount(tester);
+
+        await OBDService.instance.disconnect();
+        await pumpScreen(tester, const DashboardScreen(), locale: locale);
+        expectFullRows();
+        await unmount(tester);
+      });
+
       // ── 9. Layout at 390 px ──
 
       testWidgets('[$lang] connected dashboard (trip card running) lays out '
@@ -744,6 +1261,69 @@ void main() {
         );
         await tester.pump();
         expectNoException(tester);
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] small phone (360x640): connected (codes, live '
+          'data, trip card) and disconnected dashboards lay out without '
+          'overflow', (tester) async {
+        Future<void> scrollThrough() async {
+          for (var i = 0; i < 6; i++) {
+            await tester.drag(
+              find.byType(SingleChildScrollView).first,
+              const Offset(0, -500),
+            );
+            await tester.pump();
+            expectNoException(tester);
+          }
+        }
+
+        fake.dtcsToReturn = ['P0300', 'C0035', 'U1012', '~P0171'];
+        OBDService.setTestAdapter(fake);
+        await OBDService.instance.initialize(MockBluetoothDevice());
+        await pumpScreen(
+          tester,
+          const DashboardScreen(),
+          locale: locale,
+          size: smallPhone,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        fake.emitLiveData(const OBDLiveData(
+          rpm: 7000,
+          speedKmh: 128,
+          coolantTempC: 108,
+          intakeAirTempC: 30,
+          batteryVoltage: 11.2,
+          throttlePct: 18,
+          fuelLevelPct: 55,
+          engineLoad: 35,
+          mapKpa: 40,
+          timingAdvanceDeg: -7.5,
+          fuelTrimShortPct: 22.5,
+          fuelTrimLongPct: -12,
+          fuelTrimShortB2: 3,
+          fuelTrimLongB2: -4,
+          oilTempC: 95,
+          fuelRailPressureKpa: 12000,
+          o2B1S1Voltage: 0.45,
+        ));
+        await tester.pump();
+        await tester.pump();
+        expect(TripService.instance.isRunning, isTrue);
+        expectNoException(tester);
+        await scrollThrough();
+        await unmount(tester);
+
+        await OBDService.instance.disconnect();
+        await pumpScreen(
+          tester,
+          const DashboardScreen(),
+          locale: locale,
+          size: smallPhone,
+        );
+        expect(find.text(tr('obd_not_connected', locale)), findsOneWidget);
+        expectNoException(tester);
+        await scrollThrough();
         await unmount(tester);
       });
     }

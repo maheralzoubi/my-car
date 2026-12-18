@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mycar/core/app_services.dart';
 import 'package:mycar/core/constants/app_routes.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/authScreen/auth_screen.dart';
 
 import '../roadside/helpers/roadside_fakes.dart'
@@ -40,8 +41,9 @@ Future<void> _pump(
 /// The form fields in the visible tab.
 Finder get _fields => find.byType(TextFormField);
 
+// The submit buttons are the design kit's KitButton (were ElevatedButton).
 Finder _submit(String tabKey, [Locale l = en]) =>
-    find.widgetWithText(ElevatedButton, tr(tabKey, l));
+    find.widgetWithText(KitButton, tr(tabKey, l));
 
 Future<void> _openSignup(WidgetTester tester, [Locale l = en]) async {
   await tester.tap(find.widgetWithText(Tab, tr('signup_tab', l)));
@@ -83,7 +85,8 @@ void main() {
         await _pump(tester, locale: locale);
         expectNoException(tester);
 
-        expect(find.text('CARDIAG'), findsOneWidget);
+        expect(find.text('MIQDAM CAR'), findsOneWidget);
+        expect(find.text('مقدام'), findsOneWidget);
         expect(
           find.text(tr('professional_vehicle_diagnostics', locale)),
           findsOneWidget,
@@ -217,7 +220,7 @@ void main() {
       expect(observer.pushedNames, isNot(contains(AppRoutes.modeSelection)));
       // Button is usable again.
       expect(
-        tester.widget<ElevatedButton>(_submit('login_tab')).onPressed,
+        tester.widget<KitButton>(_submit('login_tab')).onPressed,
         isNotNull,
       );
 
@@ -243,10 +246,10 @@ void main() {
 
       final button = find.ancestor(
         of: find.byType(CircularProgressIndicator),
-        matching: find.byType(ElevatedButton),
+        matching: find.byType(KitButton),
       );
       expect(button, findsOneWidget);
-      expect(tester.widget<ElevatedButton>(button).onPressed, isNull);
+      expect(tester.widget<KitButton>(button).onPressed, isNull);
 
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
@@ -417,7 +420,7 @@ void main() {
       expect(AppServices.instance.session.token, isNull);
       expect(_stored, isEmpty);
       expect(
-        tester.widget<ElevatedButton>(_submit('login_tab', l)).onPressed,
+        tester.widget<KitButton>(_submit('login_tab', l)).onPressed,
         isNotNull,
       );
       if (l == ar) expect(englishLeaks(tester), isEmpty);

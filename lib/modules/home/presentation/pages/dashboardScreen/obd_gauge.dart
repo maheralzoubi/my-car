@@ -3,8 +3,16 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
+import '../../../../../core/constants/app_colors.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
+
 // ── Public widget ──────────────────────────────────────────────────────────────
 
+/// Live-data dial in the Miqdam Car style: a semicircle arc on the
+/// kit's track color, the reading (left-to-right, also in Arabic) inside the
+/// arc and a caption under it. Above [dangerAt] the arc and the number turn
+/// red; the end of the scale past [dangerAt] is tinted red.
 class OBDGauge extends StatelessWidget {
   const OBDGauge({
     super.key,
@@ -15,7 +23,14 @@ class OBDGauge extends StatelessWidget {
     required this.color,
     this.dangerAt,   // value above which the arc turns red
     this.decimals = 0,
+    this.unsupported = false,
+    this.unsupportedLabel = 'N/A',
   });
+
+  /// Without a value: the car doesn't provide this reading, so the dial
+  /// shows [unsupportedLabel] instead of '--' ("not here yet").
+  final bool unsupported;
+  final String unsupportedLabel;
 
   final double? value;
   final double max;
@@ -25,64 +40,90 @@ class OBDGauge extends StatelessWidget {
   final double? dangerAt;
   final int decimals;
 
+  static final _arabic = RegExp(r'[\u0600-\u06FF]');
+
   @override
   Widget build(BuildContext context) {
-    final fraction = value != null ? (value! / max).clamp(0.0, 1.0) : 0.0;
+    final fraction = value != null && max > 0
+        ? (value! / max).clamp(0.0, 1.0)
+        : 0.0;
     final inDanger = dangerAt != null && value != null && value! >= dangerAt!;
-    final displayColor = inDanger ? const Color(0xFFFF1744) : color;
+    final numberColor = value == null
+        ? AppColors.textMuted
+        : inDanger
+        ? KitTone.crit.color
+        : AppColors.textLight;
+    // "RPM" / "rpm": don't print the same word twice.
+    final showUnit =
+        unit.isNotEmpty && unit.toLowerCase() != label.toLowerCase();
+    // Symbol units (rpm, km/h) always read left to right; a localized
+    // word unit (Arabic كم/س) keeps the ambient direction.
+    final unitDirection =
+        _arabic.hasMatch(unit) ? null : TextDirection.ltr;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AspectRatio(
-          aspectRatio: 1.35,
-          child: CustomPaint(
-            painter: _GaugePainter(
-              fraction: fraction,
-              color: color,
-              dangerFraction: dangerAt != null ? dangerAt! / max : null,
-            ),
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.only(top: 20.h),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      value != null
-                          ? value!.toStringAsFixed(decimals)
-                          : '--',
-                      style: TextStyle(
-                        fontSize: 24.sp,
-                        fontWeight: FontWeight.w900,
-                        color: displayColor,
-                        height: 1,
-                      ),
+    return MergeSemantics(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AspectRatio(
+            aspectRatio: 1 / 0.62,
+            child: CustomPaint(
+              painter: _GaugePainter(
+                fraction: fraction,
+                color: color,
+                dangerFraction: dangerAt != null && max > 0
+                    ? (dangerAt! / max).clamp(0.0, 1.0)
+                    : null,
+              ),
+              child: Align(
+                alignment: const Alignment(0, 0.95),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20.r),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          value != null
+                              ? value!.toStringAsFixed(decimals)
+                              : unsupported
+                              ? unsupportedLabel
+                              : '--',
+                          textDirection: value == null && unsupported
+                              ? null
+                              : TextDirection.ltr,
+                          style: AppTextStyles.headline.copyWith(
+                            fontSize: 22.sp,
+                            height: 1.1,
+                            color: numberColor,
+                          ),
+                        ),
+                        if (showUnit)
+                          Text(
+                            unit,
+                            textDirection: unitDirection,
+                            style: AppTextStyles.caption.copyWith(
+                              fontSize: 10.sp,
+                              height: 1.2,
+                            ),
+                          ),
+                      ],
                     ),
-                    Text(
-                      unit,
-                      style: TextStyle(
-                        fontSize: 10.sp,
-                        color: displayColor.withValues(alpha: 0.8),
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        SizedBox(height: 2.h),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.sp,
-            color: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-            letterSpacing: 0.5,
+          SizedBox(height: 4.h),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -100,118 +141,68 @@ class _GaugePainter extends CustomPainter {
   final Color color;
   final double? dangerFraction;
 
-  // Arc spans 240° — starts at 8 o'clock (150°), ends at 4 o'clock.
-  static const double _startDeg = 150.0;
-  static const double _sweepDeg = 240.0;
-
   @override
   void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height * 0.60;
-    final r  = size.width * 0.41;
-
-    final startRad = _startDeg * pi / 180;
-    final sweepRad = _sweepDeg * pi / 180;
-    final trackW   = r * 0.16;
-    final rect     = Rect.fromCircle(center: Offset(cx, cy), radius: r);
-
-    // ── 1. Background track ─────────────────────────────────────────────────
-    canvas.drawArc(
-      rect, startRad, sweepRad, false,
-      Paint()
-        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.08)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = trackW
-        ..strokeCap = StrokeCap.round,
+    final stroke = size.width * 0.075;
+    // Semicircle sitting on the bottom edge, from 9 o'clock to 3 o'clock.
+    final d = min(size.width, size.height * 2) - stroke;
+    final rect = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height - stroke / 2 - 2),
+      width: d,
+      height: d,
     );
+    const start = pi;
+    const sweep = pi;
 
-    // ── 2. Danger zone tint (behind value arc, shows track in red tint) ─────
-    if (dangerFraction != null) {
-      final dangerStart = startRad + sweepRad * dangerFraction!;
-      final dangerSweep = sweepRad * (1.0 - dangerFraction!);
+    // ── 1. Track ────────────────────────────────────────────────────────────
+    Paint arcPaint(Color c, {StrokeCap cap = StrokeCap.round}) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = cap;
+
+    canvas.drawArc(rect, start, sweep, false, arcPaint(KitColors.track));
+
+    // ── 2. Danger zone tint (end of the scale) ─────────────────────────────
+    final df = dangerFraction;
+    if (df != null && df < 1) {
       canvas.drawArc(
-        rect, dangerStart, dangerSweep, false,
-        Paint()
-          ..color = const Color(0xFFFF1744).withValues(alpha: 0.18)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = trackW,
+        rect,
+        start + sweep * df,
+        sweep * (1 - df),
+        false,
+        arcPaint(
+          AppColors.statusCritical.withValues(alpha: 0.28),
+          cap: StrokeCap.butt,
+        ),
       );
     }
 
     // ── 3. Value arc ────────────────────────────────────────────────────────
-    if (fraction > 0) {
-      final fillSweep = sweepRad * fraction;
-
-      if (dangerFraction != null && fraction > dangerFraction!) {
-        // Normal segment
-        final normalSweep = sweepRad * dangerFraction!;
-        canvas.drawArc(
-          rect, startRad, normalSweep, false,
-          _arcPaint(color, trackW, cap: StrokeCap.butt),
-        );
-        // Danger segment
-        canvas.drawArc(
-          rect,
-          startRad + normalSweep,
-          fillSweep - normalSweep,
-          false,
-          _arcPaint(const Color(0xFFFF1744), trackW),
-        );
-      } else {
-        canvas.drawArc(
-          rect, startRad, fillSweep, false,
-          _arcPaint(color, trackW),
-        );
-      }
-    }
-
-    // ── 4. Tick marks ───────────────────────────────────────────────────────
-    const tickCount = 9; // 0, 1/8 … 8/8
-    for (var i = 0; i <= tickCount; i++) {
-      final tickFrac  = i / tickCount.toDouble();
-      final angle     = startRad + sweepRad * tickFrac;
-      final isMajor   = i % 2 == 0;
-      final outerR    = r - trackW / 2 - 2;
-      final innerR    = outerR - (isMajor ? r * 0.14 : r * 0.08);
-      final inDanger  = dangerFraction != null && tickFrac >= dangerFraction!;
-
-      canvas.drawLine(
-        Offset(cx + outerR * cos(angle), cy + outerR * sin(angle)),
-        Offset(cx + innerR * cos(angle), cy + innerR * sin(angle)),
-        Paint()
-          ..color = (inDanger
-                  ? const Color(0xFFFF1744)
-                  : const Color(0xFFFFFFFF))
-              .withValues(alpha: isMajor ? 0.55 : 0.25)
-          ..strokeWidth = isMajor ? 2.0 : 1.2
-          ..strokeCap = StrokeCap.round,
+    if (fraction <= 0) return;
+    if (df != null && fraction > df) {
+      canvas.drawArc(
+        rect,
+        start,
+        sweep * df,
+        false,
+        arcPaint(color),
       );
+      canvas.drawArc(
+        rect,
+        start + sweep * df,
+        sweep * (fraction - df),
+        false,
+        arcPaint(AppColors.statusCritical),
+      );
+    } else {
+      canvas.drawArc(rect, start, sweep * fraction, false, arcPaint(color));
     }
-
-    // ── 5. Centre hub ────────────────────────────────────────────────────────
-    final hubColor = fraction > 0 && dangerFraction != null && fraction > dangerFraction!
-        ? const Color(0xFFFF1744)
-        : color;
-    canvas.drawCircle(
-      Offset(cx, cy), r * 0.13,
-      Paint()..color = hubColor.withValues(alpha: 0.18),
-    );
-    canvas.drawCircle(
-      Offset(cx, cy), r * 0.06,
-      Paint()..color = hubColor,
-    );
   }
-
-  Paint _arcPaint(Color c, double width, {StrokeCap cap = StrokeCap.round}) =>
-      Paint()
-        ..color = c
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width
-        ..strokeCap = cap;
 
   @override
   bool shouldRepaint(_GaugePainter old) =>
       old.fraction != fraction ||
-      old.color    != color    ||
+      old.color != color ||
       old.dangerFraction != dangerFraction;
 }

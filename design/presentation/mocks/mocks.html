@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="ar" dir="ltr">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "Plex"; font-weight: 400; src: url("../../../assets/fonts/IBMPlexSansArabic-Regular.ttf"); }
+@font-face { font-family: "Plex"; font-weight: 500; src: url("../../../assets/fonts/IBMPlexSansArabic-Medium.ttf"); }
+@font-face { font-family: "Plex"; font-weight: 600; src: url("../../../assets/fonts/IBMPlexSansArabic-SemiBold.ttf"); }
+@font-face { font-family: "Plex"; font-weight: 700; src: url("../../../assets/fonts/IBMPlexSansArabic-Bold.ttf"); }
+:root { --bg:#0D0D0D; --card:#1C1B1F; --el:#2D2D30; --line:rgba(255,255,255,.1); --text:#E8EAED; --sec:#9AA0A6; --mut:#5F6368;
+  --cy:#00D9FF; --or:#FF6B35; --ok:#00E676; --warn:#FFD600; --crit:#FF4D6D; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 390px; height: 844px; overflow: hidden; background: var(--bg); color: var(--text); font-family: "Plex", sans-serif; }
+.screen { display: none; width: 390px; height: 844px; padding: 18px 16px 0; position: relative; overflow: hidden; }
+.screen.on { display: block; }
+svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.head { display: flex; align-items: center; gap: 12px; height: 44px; margin-bottom: 14px; }
+.head h1 { font-size: 23px; font-weight: 700; flex: 1; }
+.head .back { color: var(--cy); width: 24px; height: 24px; }
+.pill { font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 99px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.pill.ok { background: rgba(0,230,118,.14); color: var(--ok); }
+.pill.cy { background: rgba(0,217,255,.14); color: var(--cy); }
+.pill.or { background: rgba(255,107,53,.16); color: var(--or); }
+.pill.warn { background: rgba(255,214,0,.14); color: var(--warn); }
+.pill.crit { background: rgba(255,77,109,.16); color: var(--crit); }
+.pill.gr { background: var(--el); color: var(--sec); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; margin-bottom: 12px; }
+.row { display: flex; align-items: center; gap: 10px; }
+.sp { flex: 1; }
+.sec { color: var(--sec); font-size: 13px; }
+.t { font-weight: 600; font-size: 16px; }
+.ib { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; flex: none; background: rgba(0,217,255,.12); color: var(--cy); }
+.ib.or { background: rgba(255,107,53,.14); color: var(--or); }
+.ib.ok { background: rgba(0,230,118,.12); color: var(--ok); }
+.ib.warn { background: rgba(255,214,0,.12); color: var(--warn); }
+.btn { height: 50px; border-radius: 14px; background: var(--cy); color: #0D0D0D; font-weight: 700; font-size: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.btn.ghost { background: transparent; border: 1.5px solid var(--cy); color: var(--cy); }
+.btn.sm { height: 36px; padding: 0 18px; font-size: 14px; border-radius: 11px; }
+h2 { font-size: 18px; font-weight: 700; margin: 16px 0 10px; }
+.bar { height: 6px; border-radius: 9px; background: var(--el); overflow: hidden; margin-top: 10px; }
+.bar i { display: block; height: 100%; border-radius: 9px; }
+.num { font-weight: 700; direction: ltr; unicode-bidi: isolate; }
+
+/* chat */
+.msg { max-width: 292px; padding: 11px 14px; border-radius: 18px; font-size: 14.5px; line-height: 1.65; margin-bottom: 10px; }
+.me { background: rgba(0,217,255,.14); color: #D8F8FF; margin-inline-start: auto; border-end-start-radius: 6px; width: fit-content; }
+.ai { background: var(--card); border: 1px solid var(--line); border-end-end-radius: 6px; }
+.cause { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.cause b { font-weight: 600; }
+.n { width: 22px; height: 22px; border-radius: 50%; background: var(--el); font-size: 12px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 0; }
+.chip { border: 1px solid rgba(0,217,255,.45); color: var(--cy); font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 99px; }
+.composer { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 26px; background: #151518; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; }
+.composer .in { flex: 1; height: 46px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: var(--mut); display: flex; align-items: center; padding: 0 18px; font-size: 14.5px; }
+.send { width: 46px; height: 46px; border-radius: 50%; background: var(--cy); color: #0D0D0D; display: grid; place-items: center; }
+
+/* filters */
+.tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+.tab { padding: 8px 16px; border-radius: 99px; background: var(--card); color: var(--sec); font-size: 14px; font-weight: 600; }
+.tab.on { background: rgba(0,217,255,.14); color: var(--cy); border: 1px solid rgba(0,217,255,.5); }
+.search { height: 46px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--mut); font-size: 14.5px; margin-bottom: 12px; }
+.meta { display: flex; gap: 14px; color: var(--sec); font-size: 13px; margin-top: 6px; align-items: center; }
+.meta span { display: inline-flex; align-items: center; gap: 4px; }
+.meta svg.i { width: 15px; height: 15px; }
+.star { color: var(--warn); }
+
+/* chart */
+.chart { display: flex; align-items: flex-end; gap: 12px; height: 118px; margin-top: 14px; }
+.chart div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 100%; }
+.chart i { display: block; width: 100%; border-radius: 7px 7px 3px 3px; background: rgba(0,217,255,.32); }
+.chart .now i { background: var(--or); }
+.chart span { font-size: 11.5px; color: var(--sec); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.tiles .card { margin: 0; }
+.big { font-size: 34px; font-weight: 700; line-height: 1.2; }
+.li { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.li:first-of-type { border-top: 0; }
+.fab { position: absolute; left: 16px; right: 16px; bottom: 26px; }
+.ring { width: 96px; height: 96px; flex: none; position: relative; display: grid; place-items: center; }
+.ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.ring b { font-size: 30px; font-weight: 700; }
+</style>
+</head>
+<body dir="rtl" style="position:absolute;left:0;top:0">
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="back" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M20 4L3 11l7 3 3 7z"/></symbol>
+  <symbol id="wrench" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3l8.5-8.5zM14.5 6.5l3-3"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="fuel" viewBox="0 0 24 24"><path d="M5 20V6a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v14M4 20h11M7 9h5M14 12h2a2 2 0 0 1 2 2v2a1.5 1.5 0 0 0 3 0V9l-3-3"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></symbol>
+  <symbol id="share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.5M8.2 13.2l7.6 4.5"/></symbol>
+  <symbol id="doc" viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5M9 13h6M9 17h6"/></symbol>
+  <symbol id="batt" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2.5"/><path d="M7 7V5M17 7V5M7 13h3M15.5 11.5v3M14 13h3"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="car" viewBox="0 0 24 24"><path d="M4 16v-3l2-5.5A2 2 0 0 1 7.9 6h8.2a2 2 0 0 1 1.9 1.5L20 13v3M4 16h16M4 16v2.5M20 16v2.5M7.5 13h.5M16 13h.5"/></symbol>
+  <symbol id="drop" viewBox="0 0 24 24"><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/></symbol>
+  <symbol id="disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 3l2.7 5.8 6.3.800-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.800z"/></symbol>
+  <symbol id="temp" viewBox="0 0 24 24"><path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/></symbol>
+  <symbol id="wash" viewBox="0 0 24 24"><path d="M7 4v2M12 3v3M17 4v2M4 17v-3l2-4h12l2 4v3M4 17h16M4 17v2M20 17v2"/></symbol>
+</svg>
+
+<!-- 1 · AI assistant -->
+<div class="screen" data-s="1">
+  <div class="head">
+    <svg class="i back"><use href="#back"/></svg>
+    <h1>المساعد الذكي</h1>
+    <span class="pill ok">متصل بالمركبة</span>
+  </div>
+  <div class="card row" style="padding:10px 14px">
+    <div class="ib or"><svg class="i"><use href="#warn"/></svg></div>
+    <div><div class="t" style="font-size:14.5px"><span class="num">P0300</span> · إخفاق اشتعال عشوائي</div><div class="sec">المحادثة مرتبطة بآخر فحص · اليوم <span class="num">21:49</span></div></div>
+  </div>
+  <div class="msg me">ما سبب اهتزاز السيارة عند التوقف؟</div>
+  <div class="msg ai">
+    <div class="row" style="margin-bottom:6px;color:var(--cy);font-weight:600;font-size:13px"><svg class="i" style="width:16px;height:16px"><use href="#spark"/></svg>بناءً على قراءات سيارتك</div>
+    الكود <span class="num">P0300</span> مع دوران <span class="num">850</span> د/د وقت العطل يرجّح ثلاثة أسباب:
+    <div class="cause" style="margin-top:8px"><span class="n">1</span><b>شمعات الإشعال</b><span class="sp"></span><span class="pill crit">احتمال مرتفع</span></div>
+    <div class="cause"><span class="n">2</span><b>ملفات الإشعال</b><span class="sp"></span><span class="pill warn">متوسط</span></div>
+    <div class="cause"><span class="n">3</span><b>تسريب هواء</b><span class="sp"></span><span class="pill gr">منخفض</span></div>
+  </div>
+  <div class="msg me">كم تكلفة تغيير الشمعات؟</div>
+  <div class="msg ai">تقريبًا <span class="num">$45 – $80</span> شاملة أجرة اليد، وتستغرق نحو <span class="num">40</span> دقيقة. آخر تغيير مسجّل لديك كان قبل <span class="num">38,000</span> كم.</div>
+  <div class="chips"><span class="chip">احجز أقرب ورشة</span><span class="chip">شاهد فيديو الشرح</span><span class="chip">هل القيادة آمنة؟</span></div>
+  <div class="composer"><div class="in">اكتب سؤالك عن سيارتك...</div><div class="send"><svg class="i" style="transform:scaleX(-1)"><use href="#send"/></svg></div></div>
+</div>
+
+<!-- 2 · workshops -->
+<div class="screen" data-s="2">
+  <div class="head">
+    <svg class="i back"><use href="#back"/></svg>
+    <h1>ورش قريبة منك</h1>
+    <span class="pill cy"><svg class="i" style="width:14px;height:14px"><use href="#pin"/></svg>الخريطة</span>
+  </div>
+  <div class="search"><svg class="i"><use href="#search"/></svg>ابحث باسم الورشة أو نوع الخدمة</div>
+  <div class="tabs"><span class="tab on">الكل</span><span class="tab">ميكانيكا</span><span class="tab">كهرباء</span><span class="tab">إطارات</span></div>
+  <div class="card row" style="padding:10px 14px;border-color:rgba(255,107,53,.4)">
+    <div class="ib or"><svg class="i"><use href="#spark"/></svg></div>
+    <div><div class="t" style="font-size:14.5px">مرتّبة حسب عطل سيارتك</div><div class="sec">ورش متخصصة في أنظمة الإشعال · <span class="num">P0300</span></div></div>
+  </div>
+
+  <div class="card">
+    <div class="row"><div class="ib"><svg class="i"><use href="#wrench"/></svg></div>
+      <div><div class="t">مركز الخبراء للسيارات</div><div class="meta"><span><svg class="i star"><use href="#star"/></svg><b class="num" style="color:var(--text)">4.9</b> (<span class="num">312</span>)</span><span><svg class="i"><use href="#pin"/></svg><span class="num">1.2</span> كم</span></div></div>
+      <span class="sp"></span><span class="pill ok">الأنسب</span></div>
+    <div class="row" style="margin-top:12px"><span class="pill gr"><svg class="i" style="width:14px;height:14px"><use href="#cal"/></svg>اليوم <span class="num">4:30</span> م</span><span class="pill gr">من <span class="num">$45</span></span><span class="sp"></span><div class="btn sm">احجز</div></div>
+  </div>
+  <div class="card">
+    <div class="row"><div class="ib"><svg class="i"><use href="#bolt"/></svg></div>
+      <div><div class="t">ورشة النخبة لكهرباء السيارات</div><div class="meta"><span><svg class="i star"><use href="#star"/></svg><b class="num" style="color:var(--text)">4.7</b> (<span class="num">188</span>)</span><span><svg class="i"><use href="#pin"/></svg><span class="num">2.8</span> كم</span></div></div></div>
+    <div class="row" style="margin-top:12px"><span class="pill gr"><svg class="i" style="width:14px;height:14px"><use href="#cal"/></svg>غدًا <span class="num">9:00</span> ص</span><span class="pill gr">من <span class="num">$40</span></span><span class="sp"></span><div class="btn sm ghost">احجز</div></div>
+  </div>
+  <div class="card">
+    <div class="row"><div class="ib"><svg class="i"><use href="#car"/></svg></div>
+      <div><div class="t">كراج المدينة السريع</div><div class="meta"><span><svg class="i star"><use href="#star"/></svg><b class="num" style="color:var(--text)">4.6</b> (<span class="num">97</span>)</span><span><svg class="i"><use href="#pin"/></svg><span class="num">3.4</span> كم</span></div></div></div>
+    <div class="row" style="margin-top:12px"><span class="pill gr"><svg class="i" style="width:14px;height:14px"><use href="#cal"/></svg>غدًا <span class="num">11:30</span> ص</span><span class="pill gr">من <span class="num">$38</span></span><span class="sp"></span><div class="btn sm ghost">احجز</div></div>
+  </div>
+  <div class="card" style="opacity:.75">
+    <div class="row"><div class="ib"><svg class="i"><use href="#disc"/></svg></div>
+      <div><div class="t">مركز الإطارات والميزان</div><div class="meta"><span><svg class="i star"><use href="#star"/></svg><b class="num" style="color:var(--text)">4.5</b> (<span class="num">141</span>)</span><span><svg class="i"><use href="#pin"/></svg><span class="num">4.1</span> كم</span></div></div></div>
+    <div class="row" style="margin-top:12px"><span class="pill gr">الخميس <span class="num">2:00</span> م</span><span class="sp"></span><div class="btn sm ghost">احجز</div></div>
+  </div>
+</div>
+
+<!-- 3 · expenses -->
+<div class="screen" data-s="3">
+  <div class="head">
+    <svg class="i back"><use href="#back"/></svg>
+    <h1>مصاريف المركبة</h1>
+    <span class="pill gr">نوفمبر <span class="num">2026</span></span>
+  </div>
+  <div class="card" style="border-color:rgba(0,217,255,.35)">
+    <div class="row"><div><div class="sec">إجمالي هذا الشهر</div><div class="big num">$214</div></div><span class="sp"></span><span class="pill ok">أقل بـ <span class="num">12%</span> عن أكتوبر</span></div>
+    <div class="chart">
+      <div><i style="height:58%"></i><span>يونيو</span></div>
+      <div><i style="height:74%"></i><span>يوليو</span></div>
+      <div><i style="height:49%"></i><span>أغسطس</span></div>
+      <div><i style="height:92%"></i><span>سبتمبر</span></div>
+      <div><i style="height:80%"></i><span>أكتوبر</span></div>
+      <div class="now"><i style="height:70%"></i><span style="color:var(--or);font-weight:600">نوفمبر</span></div>
+    </div>
+  </div>
+  <div class="tiles">
+    <div class="card"><div class="sec">معدل الاستهلاك</div><div style="font-size:24px;font-weight:700;margin-top:4px"><span class="num">7.8</span> <span class="sec">لتر/<span class="num">100</span>كم</span></div></div>
+    <div class="card"><div class="sec">تكلفة الكيلومتر</div><div style="font-size:24px;font-weight:700;margin-top:4px"><span class="num">$0.11</span></div></div>
+  </div>
+  <h2>آخر العمليات</h2>
+  <div class="card" style="padding:4px 16px">
+    <div class="li"><div class="ib or"><svg class="i"><use href="#fuel"/></svg></div><div><div class="t" style="font-size:15px">تعبئة وقود</div><div class="sec"><span class="num">42</span> لتر · <span class="num">14/11</span></div></div><span class="sp"></span><b class="num">$38</b></div>
+    <div class="li"><div class="ib"><svg class="i"><use href="#drop"/></svg></div><div><div class="t" style="font-size:15px">تغيير الزيت والفلتر</div><div class="sec">مرتبط بمتتبع الصيانة · <span class="num">09/11</span></div></div><span class="sp"></span><b class="num">$55</b></div>
+    <div class="li"><div class="ib or"><svg class="i"><use href="#fuel"/></svg></div><div><div class="t" style="font-size:15px">تعبئة وقود</div><div class="sec"><span class="num">39</span> لتر · <span class="num">03/11</span></div></div><span class="sp"></span><b class="num">$35</b></div>
+    <div class="li"><div class="ib ok"><svg class="i"><use href="#wash"/></svg></div><div><div class="t" style="font-size:15px">غسيل وتلميع</div><div class="sec"><span class="num">01/11</span></div></div><span class="sp"></span><b class="num">$12</b></div>
+  </div>
+  <div class="fab btn"><svg class="i"><use href="#plus"/></svg>إضافة مصروف</div>
+</div>
+
+<!-- 4 · predictive -->
+<div class="screen" data-s="4">
+  <div class="head">
+    <svg class="i back"><use href="#back"/></svg>
+    <h1>التنبؤ بالأعطال</h1>
+    <span class="pill warn"><span class="num">2</span> تنبيه</span>
+  </div>
+  <div class="card" style="border-color:rgba(255,214,0,.35)">
+    <div class="row">
+      <div class="ring"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="40" fill="none" stroke="#2D2D30" stroke-width="9"/><circle cx="48" cy="48" r="40" fill="none" stroke="#FFD600" stroke-width="9" stroke-linecap="round" stroke-dasharray="251" stroke-dashoffset="95"/></svg><b class="num">62%</b></div>
+      <div style="flex:1"><div class="row"><svg class="i" style="color:var(--warn)"><use href="#batt"/></svg><span class="t">البطارية</span></div>
+        <div style="font-size:15px;margin-top:6px">العمر المتوقع <b style="color:var(--warn)">نحو 3 أشهر</b></div>
+        <div class="sec" style="margin-top:2px">جهد الإقلاع ينخفض تدريجيًا</div></div>
+    </div>
+    <svg viewBox="0 0 326 70" style="width:100%;height:70px;margin-top:10px;display:block"><path d="M0 14 L40 16 L80 15 L120 22 L160 26 L200 33 L240 38 L280 47 L326 54" fill="none" stroke="#FFD600" stroke-width="2.5" stroke-linecap="round"/><path d="M0 14 L40 16 L80 15 L120 22 L160 26 L200 33 L240 38 L280 47 L326 54 L326 70 L0 70z" fill="rgba(255,214,0,.08)"/><path d="M0 60H326" stroke="#FF4D6D" stroke-width="1.5" stroke-dasharray="5 5"/></svg>
+    <div class="row sec" style="font-size:12px;margin-top:4px"><span>اليوم</span><span class="sp"></span><span style="color:var(--crit)">حد الاستبدال <span class="num">11.8V</span></span><span class="sp"></span><span>قبل <span class="num">90</span> يومًا</span></div>
+  </div>
+  <h2>مكوّنات تحت المراقبة</h2>
+  <div class="card">
+    <div class="row"><div class="ib or"><svg class="i"><use href="#temp"/></svg></div><div><div class="t">نظام التبريد</div><div class="sec">الحرارة أعلى من معتاد سيارتك بـ <span class="num">4°</span></div></div><span class="sp"></span><span class="pill or">راقب</span></div>
+    <div class="bar"><i style="width:64%;background:var(--or)"></i></div>
+  </div>
+  <div class="card">
+    <div class="row"><div class="ib ok"><svg class="i"><use href="#disc"/></svg></div><div><div class="t">وسادات الفرامل</div><div class="sec">المتبقي المتوقع <span class="num">9,200</span> كم</div></div><span class="sp"></span><span class="pill ok">جيد</span></div>
+    <div class="bar"><i style="width:78%;background:var(--ok)"></i></div>
+  </div>
+  <div class="card">
+    <div class="row"><div class="ib ok"><svg class="i"><use href="#bolt"/></svg></div><div><div class="t">نظام الإشعال</div><div class="sec">لا مؤشرات تآكل في آخر <span class="num">12</span> رحلة</div></div><span class="sp"></span><span class="pill ok">جيد</span></div>
+    <div class="bar"><i style="width:88%;background:var(--ok)"></i></div>
+  </div>
+  <div class="row sec" style="justify-content:center;margin-top:14px;font-size:12.5px"><svg class="i" style="width:15px;height:15px;color:var(--cy)"><use href="#spark"/></svg>تحليل مبني على <span class="num">42</span> رحلة و<span class="num">12</span> فحصًا</div>
+  <div class="fab btn ghost"><svg class="i"><use href="#cal"/></svg>ذكّرني قبل موعد الاستبدال</div>
+</div>
+
+<!-- 5 · report -->
+<div class="screen" data-s="5">
+  <div class="head">
+    <svg class="i back"><use href="#back"/></svg>
+    <h1>تقرير حالة المركبة</h1>
+    <svg class="i" style="color:var(--cy);width:24px;height:24px"><use href="#share"/></svg>
+  </div>
+  <div class="card row">
+    <div class="ib"><svg class="i"><use href="#car"/></svg></div>
+    <div><div class="t">تويوتا كامري <span class="num">2019</span></div><div class="sec num" style="letter-spacing:.5px">VIN 4T1B11HK•••••3187</div></div>
+    <span class="sp"></span><div style="text-align:left"><div class="num" style="font-size:16px">84,300</div><div class="sec">كم</div></div>
+  </div>
+  <div class="card row" style="border-color:rgba(0,230,118,.35)">
+    <div class="ring"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="40" fill="none" stroke="#2D2D30" stroke-width="9"/><circle cx="48" cy="48" r="40" fill="none" stroke="#00E676" stroke-width="9" stroke-linecap="round" stroke-dasharray="251" stroke-dashoffset="45"/></svg><b class="num">82</b></div>
+    <div style="flex:1"><div class="sec">التقييم العام</div><div style="font-size:24px;font-weight:700;color:var(--ok)">جيدة</div><div class="sec" style="margin-top:2px"><span class="num">38</span> نقطة فحص · ملاحظة واحدة</div></div>
+  </div>
+  <h2>نتائج الفحص</h2>
+  <div class="card" style="padding:4px 16px">
+    <div class="li"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg><span class="t" style="font-size:15px">المحرك والإشعال</span><span class="sp"></span><span class="pill ok">سليم</span></div>
+    <div class="li"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg><span class="t" style="font-size:15px">ناقل الحركة</span><span class="sp"></span><span class="pill ok">سليم</span></div>
+    <div class="li"><svg class="i" style="color:var(--warn)"><use href="#warn"/></svg><span class="t" style="font-size:15px">نظام الانبعاثات</span><span class="sp"></span><span class="pill warn">ملاحظة · <span class="num">P0420</span></span></div>
+    <div class="li"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg><span class="t" style="font-size:15px">البطارية والشحن</span><span class="sp"></span><span class="pill ok">سليم</span></div>
+    <div class="li"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg><span class="t" style="font-size:15px">الحساسات والوقود</span><span class="sp"></span><span class="pill ok">سليم</span></div>
+    <div class="li"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg><span class="t" style="font-size:15px">سجل الصيانة</span><span class="sp"></span><span class="pill gr"><span class="num">9</span> عمليات موثّقة</span></div>
+  </div>
+  <div class="row sec" style="font-size:12.5px;justify-content:center;margin-top:10px"><svg class="i" style="width:15px;height:15px"><use href="#clock"/></svg>صدر اليوم <span class="num">21:49</span> · صالح للتحقق برمز QR</div>
+  <div style="position:absolute;left:16px;right:16px;bottom:26px;display:flex;gap:10px">
+    <div class="btn" style="flex:1.4"><svg class="i"><use href="#doc"/></svg>تنزيل PDF</div>
+    <div class="btn ghost" style="flex:1"><svg class="i"><use href="#share"/></svg>مشاركة</div>
+  </div>
+</div>
+
+<!-- 6 · mobile workshop -->
+<div class="screen" data-s="6" style="background:linear-gradient(180deg,#0A1929 0%,#0D0D0D 55%)">
+  <div class="head">
+    <svg class="i back" style="color:var(--or)"><use href="#back"/></svg>
+    <h1>الورشة المتنقلة</h1>
+    <span class="pill or"><svg class="i" style="width:14px;height:14px"><use href="#clock"/></svg>24/7</span>
+  </div>
+  <div class="sec" style="margin:-8px 0 14px;font-size:14px">فنّي مجهّز يصلك ويصلح سيارتك في مكانها</div>
+
+  <div class="card" style="border-color:rgba(255,107,53,.4)">
+    <div class="row"><div class="ib or"><svg class="i"><use href="#warn"/></svg></div>
+      <div><div class="sec">العطل المكتشف</div><div class="t" style="font-size:15px"><span class="num">P0300</span> · شمعات الإشعال</div></div>
+      <span class="sp"></span><span class="pill ok">يُصلح في الموقع</span></div>
+    <div class="row" style="margin-top:12px;gap:8px"><svg class="i" style="width:16px;height:16px;color:var(--or)"><use href="#pin"/></svg><span style="font-size:14px">شارع العليا، الرياض</span><span class="sp"></span><span class="sec" style="color:var(--cy);font-weight:600">تغيير</span></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div style="width:50px;height:50px;border-radius:50%;background:rgba(255,107,53,.16);color:var(--or);display:grid;place-items:center;font-size:20px;font-weight:700;flex:none">خ</div>
+      <div><div class="t">خالد العمري</div><div class="meta" style="margin-top:2px"><span><svg class="i star"><use href="#star"/></svg><b class="num" style="color:var(--text)">4.9</b> (<span class="num">862</span>)</span><span>ميكانيكا وكهرباء</span></div></div>
+      <span class="sp"></span><div style="text-align:left"><div style="font-size:22px;font-weight:700;color:var(--or)"><span class="num">~18</span></div><div class="sec">دقيقة</div></div>
+    </div>
+    <div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><div class="ib or" style="width:34px;height:34px"><svg class="i" style="width:18px;height:18px"><use href="#car"/></svg></div><div style="font-size:14px">سيارة ورشة مجهّزة · <span class="num">ABC 4821</span></div><span class="sp"></span><span class="pill gr"><span class="num">2.6</span> كم</span></div>
+  </div>
+
+  <h2 style="margin-top:14px">ما يُصلَح في مكانك</h2>
+  <div class="chips" style="margin-bottom:14px">
+    <span class="pill or" style="font-size:13px;padding:7px 14px">شمعات وملفات الإشعال</span>
+    <span class="pill gr" style="font-size:13px;padding:7px 14px">البطارية</span>
+    <span class="pill gr" style="font-size:13px;padding:7px 14px">الفرامل</span>
+    <span class="pill gr" style="font-size:13px;padding:7px 14px">السيور</span>
+    <span class="pill gr" style="font-size:13px;padding:7px 14px">الحساسات</span>
+    <span class="pill gr" style="font-size:13px;padding:7px 14px">الزيت والفلاتر</span>
+  </div>
+
+  <div class="card">
+    <div class="row sec" style="font-size:14px"><span>رسوم الزيارة</span><span class="sp"></span><b class="num" style="color:var(--text)">$20</b></div>
+    <div class="row sec" style="font-size:14px;margin-top:8px"><span>الإصلاح وقطع الغيار (تقديري)</span><span class="sp"></span><b class="num" style="color:var(--text)">$45 – $80</b></div>
+    <div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><span class="t">الإجمالي المقدّر</span><span class="sp"></span><b class="num" style="font-size:22px;color:var(--or)">$65 – $100</b></div>
+    <div class="row" style="margin-top:10px"><span class="pill ok"><svg class="i" style="width:14px;height:14px"><use href="#check"/></svg>ضمان <span class="num">30</span> يومًا على الإصلاح</span></div>
+  </div>
+  <div class="fab btn" style="background:var(--or)"><svg class="i"><use href="#wrench"/></svg>اطلب ورشة متنقلة</div>
+</div>
+
+<script>
+  var s = new URLSearchParams(location.search).get('s') || '1';
+  document.querySelector('.screen[data-s="' + s + '"]').classList.add('on');
+</script>
+</body>
+</html>

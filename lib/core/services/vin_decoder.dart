@@ -201,6 +201,7 @@ class VinDecoder {
       'JTN': 'Toyota',     'JTJ': 'Lexus',    'JTH': 'Lexus',
       'JN1': 'Nissan',     'JN8': 'Nissan',   'JF1': 'Subaru',
       'JF2': 'Subaru',     'JM1': 'Mazda',    'JMZ': 'Mazda',
+      'JM3': 'Mazda',      '3MZ': 'Mazda',    '3MV': 'Mazda',
       'JA3': 'Mitsubishi', 'JA4': 'Mitsubishi', 'JMY': 'Mitsubishi',
       'JS1': 'Suzuki',     'JS2': 'Suzuki',   'JS3': 'Suzuki',
       'JMB': 'Mitsubishi', 'JT3': 'Toyota',

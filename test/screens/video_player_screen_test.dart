@@ -118,6 +118,33 @@ void main() {
       expect(find.text('0:00'), findsNothing);
     });
 
+    // Elapsed and total share one m:ss clock, read left to right, whether the
+    // duration arrives as "15 min" or localized as "15 دقيقة".
+    for (final (locale, duration) in [
+      (en, '15 min'),
+      (ar, '15 min'),
+      (ar, '15 دقيقة'),
+    ]) {
+      testWidgets('elapsed and total use the same m:ss clock '
+          '(${locale.languageCode}, "$duration")', (tester) async {
+        await _pump(
+          tester,
+          locale: locale,
+          tutorial: {..._tutorial(), 'duration': duration},
+        );
+        expectNoException(tester);
+        for (final t in ['0:00', '15:00']) {
+          expect(find.text(t), findsOneWidget, reason: t);
+          expect(
+            tester.widget<Text>(find.text(t)).textDirection,
+            TextDirection.ltr,
+          );
+        }
+        expect(find.text(duration), findsNothing);
+        expect(tester.widget<Slider>(find.byType(Slider)).max, 900);
+      });
+    }
+
     testWidgets('picture-in-picture dialog opens and cancels', (tester) async {
       await _pump(tester);
       await tester.tap(find.byIcon(Icons.picture_in_picture_alt));
@@ -141,19 +168,16 @@ void main() {
   // Independent re-check: the player has no video source (sample catalogue,
   // no tutorial backend), so its controls must not pretend otherwise.
   group('double-check', () {
-    testWidgets(
-      'play on a sample tutorial says there is no video instead of '
-      'pretending to play',
-      (tester) async {
-        await _pump(tester);
-        await tester.tap(find.byIcon(Icons.play_arrow));
-        await tester.pumpAndSettle();
-        final explained =
-            find.byType(SnackBar).evaluate().isNotEmpty ||
-            find.byType(AlertDialog).evaluate().isNotEmpty;
-        expect(explained, isTrue);
-      },
-    );
+    testWidgets('play on a sample tutorial says there is no video instead of '
+        'pretending to play', (tester) async {
+      await _pump(tester);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pumpAndSettle();
+      final explained =
+          find.byType(SnackBar).evaluate().isNotEmpty ||
+          find.byType(AlertDialog).evaluate().isNotEmpty;
+      expect(explained, isTrue);
+    });
 
     testWidgets(
       '"Enable" picture-in-picture does not silently pretend to work',

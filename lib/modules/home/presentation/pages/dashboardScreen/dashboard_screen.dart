@@ -13,6 +13,9 @@ import '../../../../../core/services/maintenance_service.dart';
 import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/services/trip_service.dart';
 import '../../../../../core/services/vin_decoder.dart';
+import '../../../../../core/constants/app_colors.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 import 'obd_gauge.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -37,6 +40,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // VIN
   String? _vin;
+
+  /// The car was asked for its VIN and gave none — Gulf-market cars often
+  /// lack mode 09. The maker is then the driver's to choose.
+  bool _vinMissing = false;
   Map<String, String> _vinInfo = {};
 
   // In-app alert overlay
@@ -56,6 +63,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _confirmedDtcs = 0;
   int _pendingDtcs = 0;
 
+  // Fault codes of the modules a standard scan can't reach (ABS, airbag…),
+  // read per module once the VIN says whose addresses to use. A module
+  // missing here was not read: its lamp stays "N/A".
+  Map<VehicleModule, ModuleScanResult> _modules = {};
+  bool _scanningModules = false;
+
   // MIL (Check Engine Lamp) hardware status from mode-01 readiness monitors.
   bool _milOn = false;
 
@@ -69,29 +82,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
   double _committedKm = 0;
 
   List<Map<String, dynamic>> warningLights = [
-    {'icon': '⚠️', 'label': 'check_engine', 'active': false, 'codes': <String>[]},
-    {'icon': '🔋', 'label': 'battery',      'active': false, 'codes': <String>[]},
-    {'icon': '🛢️', 'label': 'oil',          'active': false, 'codes': <String>[]},
-    {'icon': '🛞', 'label': 'abs',           'active': false, 'codes': <String>[]},
-    {'icon': '🛡️', 'label': 'airbag',       'active': false, 'codes': <String>[]},
-    {'icon': '🌡️', 'label': 'temp',          'active': false, 'codes': <String>[]},
-    {'icon': '⛽', 'label': 'fuel',           'active': false, 'codes': <String>[]},
-    {'icon': '💨', 'label': 'exhaust',        'active': false, 'codes': <String>[]},
-    {'icon': '🔄', 'label': 'transmission',  'active': false, 'codes': <String>[]},
-    {'icon': '💥', 'label': 'misfire',        'active': false, 'codes': <String>[]},
-    {'icon': '🔌', 'label': 'o2_sensor',     'active': false, 'codes': <String>[]},
-    {'icon': '📊', 'label': 'fuel_trim',     'active': false, 'codes': <String>[]},
-    {'icon': '💉', 'label': 'injector',      'active': false, 'codes': <String>[]},
-    {'icon': '🌬️', 'label': 'maf_sensor',     'active': false, 'codes': <String>[]},
-    {'icon': '📡', 'label': 'network',          'active': false, 'codes': <String>[]},
-    {'icon': '🔧', 'label': 'service',          'active': false, 'codes': <String>[]},
-    {'icon': '🔵', 'label': 'traction',         'active': false, 'codes': <String>[]},
-    {'icon': '🚗', 'label': 'steering',         'active': false, 'codes': <String>[]},
-    {'icon': '🌀', 'label': 'egr',              'active': false, 'codes': <String>[]},
-    {'icon': '⚡', 'label': 'throttle',         'active': false, 'codes': <String>[]},
-    {'icon': '💧', 'label': 'fuel_pressure',   'active': false, 'codes': <String>[]},
-    {'icon': '🔴', 'label': 'mil',             'active': false, 'codes': <String>[]},
-    {'icon': '💡', 'label': 'body',            'active': false, 'codes': <String>[]},
+    {'label': 'check_engine', 'active': false, 'codes': <String>[]},
+    {'label': 'battery',      'active': false, 'codes': <String>[]},
+    {'label': 'oil',          'active': false, 'codes': <String>[]},
+    {'label': 'abs',           'active': false, 'codes': <String>[]},
+    {'label': 'airbag',       'active': false, 'codes': <String>[]},
+    {'label': 'temp',          'active': false, 'codes': <String>[]},
+    {'label': 'fuel',           'active': false, 'codes': <String>[]},
+    {'label': 'exhaust',        'active': false, 'codes': <String>[]},
+    {'label': 'transmission',  'active': false, 'codes': <String>[]},
+    {'label': 'misfire',        'active': false, 'codes': <String>[]},
+    {'label': 'o2_sensor',     'active': false, 'codes': <String>[]},
+    {'label': 'fuel_trim',     'active': false, 'codes': <String>[]},
+    {'label': 'injector',      'active': false, 'codes': <String>[]},
+    {'label': 'maf_sensor',     'active': false, 'codes': <String>[]},
+    {'label': 'network',          'active': false, 'codes': <String>[]},
+    {'label': 'service',          'active': false, 'codes': <String>[]},
+    {'label': 'traction',         'active': false, 'codes': <String>[]},
+    {'label': 'steering',         'active': false, 'codes': <String>[]},
+    {'label': 'egr',              'active': false, 'codes': <String>[]},
+    {'label': 'throttle',         'active': false, 'codes': <String>[]},
+    {'label': 'fuel_pressure',   'active': false, 'codes': <String>[]},
+    {'label': 'mil',             'active': false, 'codes': <String>[]},
+    {'label': 'body',            'active': false, 'codes': <String>[]},
   ];
 
   @override
@@ -148,6 +161,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _startPollingIfConnected() {
     if (OBDService.instance.isInitialized) {
+      _modules = {}; // possibly another car
       OBDService.instance.startPolling();
       _fetchDtcsAndUpdateLights();
       _subscribeSensorThresholds();
@@ -196,11 +210,108 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _fetchVin() async {
     final vin = await OBDService.instance.getVin();
-    if (!mounted || vin == null) return;
+    if (!mounted) return;
+    if (vin == null) {
+      // No VIN, no maker: say so and let the driver pick it, rather than
+      // leave the airbag and ABS lamps silently unread.
+      await OBDService.instance.loadChosenProfile();
+      if (!mounted) return;
+      setState(() => _vinMissing = true);
+      _scanModules();
+      return;
+    }
     setState(() {
       _vin = vin;
+      _vinMissing = false;
       _vinInfo = VinDecoder.decode(vin);
     });
+    _scanModules();
+  }
+
+  /// Lets the driver say which maker this car is, when it gives no VIN.
+  Future<void> _chooseMaker() async {
+    final picked = await showModalBottomSheet<VehicleProfile?>(
+      context: context,
+      backgroundColor: KitColors.screen,
+      isScrollControlled: true,
+      builder: (sheetCtx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.symmetric(vertical: 12.h),
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 8.h),
+              child: Text(
+                sheetCtx.tr('maker_pick_title'),
+                style: AppTextStyles.title,
+              ),
+            ),
+            for (final p in VehicleProfile.all)
+              ListTile(
+                title: Text(p.label, style: AppTextStyles.label),
+                trailing: OBDService.instance.chosenProfile == p
+                    ? Icon(Icons.check_rounded, color: AppColors.accentCyan)
+                    : null,
+                onTap: () => Navigator.pop(sheetCtx, p),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await OBDService.instance.chooseProfile(picked);
+    if (!mounted) return;
+    setState(() => _modules = {});
+    _scanModules();
+  }
+
+  Widget _buildMakerCard() {
+    final chosen = OBDService.instance.chosenProfile;
+    final tone = chosen == null ? KitTone.warn : KitTone.cyan;
+    return KitCard(
+      accent: tone.solid,
+      color: Color.alphaBlend(tone.soft, KitColors.card),
+      onTap: _chooseMaker,
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      child: Row(
+        children: [
+          Icon(Icons.directions_car_outlined, color: tone.color, size: 20.r),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Text(
+              chosen == null
+                  ? context.tr('maker_unknown')
+                  : context
+                        .tr('maker_chosen')
+                        .replaceAll('{maker}', chosen.label),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tone.color,
+              ),
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: tone.color, size: 20.r),
+        ],
+      ),
+    );
+  }
+
+  /// Reads the ABS / airbag / steering / body modules' own fault codes, for
+  /// makers with a [VehicleProfile]. Needs the VIN; a no-op without one.
+  Future<void> _scanModules() async {
+    final vin = _vin;
+    if (OBDService.instance.profileFor(vin) == null || _scanningModules) {
+      return;
+    }
+    if (!OBDService.instance.isInitialized) return;
+    _scanningModules = true;
+    try {
+      final results = await OBDService.instance.scanModules(vin);
+      if (!mounted) return;
+      setState(() => _modules = {for (final r in results) r.module: r});
+    } finally {
+      _scanningModules = false;
+    }
   }
 
   void _subscribeSensorThresholds() {
@@ -216,10 +327,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _sensorWarnings['battery']      = d.batteryVoltage != null && d.batteryVoltage! < 11.5;
         // Oil: warn if oil temperature > 130 °C (oil degrading / overheating).
         _sensorWarnings['oil']          = d.oilTempC       != null && d.oilTempC!       > 130;
-        // Intake air > 60 °C = heat soak / intercooler failure (turbo engines).
-        _sensorWarnings['check_engine'] = (_sensorWarnings['check_engine'] ?? false) ||
-            (d.rpm != null && d.rpm! > 6500) ||
-            (d.intakeAirTempC != null && d.intakeAirTempC! > 60);
+        // Check engine is not driven from live values: it mirrors the car's
+        // own lamp (MIL on, or a confirmed P-code — see
+        // [_fetchDtcsAndUpdateLights]). High revs, hot intake air or knock
+        // retard are driving conditions, not stored faults, and a lamp
+        // latched by one of them stayed lit next to "0 codes".
         // Fuel trim: severe deviation > ±25 % indicates rich/lean fault.
         _sensorWarnings['fuel_trim'] =
             (d.fuelTrimShortPct != null && d.fuelTrimShortPct!.abs() > 25) ||
@@ -232,12 +344,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _sensorWarnings['throttle'] = d.throttlePct != null &&
             d.throttlePct! > 90 &&
             d.rpm != null && d.rpm! < 1000;
-        // Timing: heavy knock retard (< -10°) = ECU protecting engine from damage.
-        _sensorWarnings['check_engine'] = (_sensorWarnings['check_engine'] ?? false) ||
-            (d.timingAdvanceDeg != null && d.timingAdvanceDeg! < -10);
-        // MAF/MAP: overboost > 200 kPa on turbo engines.
-        _sensorWarnings['maf_sensor'] = (_sensorWarnings['maf_sensor'] ?? false) ||
-            (d.mapKpa != null && d.mapKpa! > 200);
+        // The MAF lamp isn't driven from live values either: manifold
+        // pressure above 200 kPa is ordinary boost on a turbo engine, says
+        // nothing about the air-flow sensor, and used to latch the lamp. It
+        // lights for the sensor's own codes (P010x).
         // MIL: reflect hardware lamp status fetched from readiness monitors.
         _sensorWarnings['mil'] = _milOn;
       });
@@ -314,79 +424,101 @@ class _DashboardScreenState extends State<DashboardScreen> {
     bool isAbsCode(String c)      => c.startsWith('C00');
     bool isTractionCode(String c) => c.startsWith('C01') && !isSteeringCode(c);
 
+    // Check engine mirrors what the driver sees on the cluster: it is lit
+    // whenever the ECU reports the MIL on or stores any confirmed P-code —
+    // never "OK" next to a lit MIL / Exhaust lamp. Its sheet lists the
+    // residual P-codes no dedicated lamp shows; when every P-code has its
+    // own lamp it lists all confirmed P-codes (and, with the MIL on but no
+    // P-code, every confirmed code) so tapping it still explains the lamp.
+    final residualP =
+        codesFor((c) => c.startsWith('P') && !isSpecific(c));
+    final confirmedCodes =
+        rawCodes.where((c) => !c.startsWith('~')).toList();
+    final confirmedP =
+        confirmedCodes.where((c) => c.startsWith('P')).toList();
+    final checkEngineCodes = residualP.isNotEmpty
+        ? residualP
+        : confirmedP.isNotEmpty
+        ? confirmedP
+        : readiness.milOn
+        ? confirmedCodes
+        : <String>[];
+    final checkEngineActive =
+        residualP.isNotEmpty || confirmedP.isNotEmpty || readiness.milOn;
+
     setState(() {
       _scanningDtcs = false;
       _confirmedDtcs = codes.length - pendingCount;
       _pendingDtcs = pendingCount;
       warningLights = [
-        // Check engine: residual P-codes not shown under any dedicated light.
-        {'icon': '⚠️', 'label': 'check_engine',
-          'codes': codesFor((c) => c.startsWith('P') && !isSpecific(c)),
-          'active': codes.any((c) => c.startsWith('P') && !isSpecific(c))},
-        {'icon': '🔋', 'label': 'battery',
+        // Check engine: MIL on or any confirmed P-code (see above).
+        {'label': 'check_engine',
+          'codes': checkEngineCodes,
+          'active': checkEngineActive},
+        {'label': 'battery',
           'codes': codesFor((c) => _matchPrefix(c, ['P056', 'P057', 'P115'])),
           'active': codes.any((c) => _matchPrefix(c, ['P056', 'P057', 'P115']))},
-        {'icon': '🛢️', 'label': 'oil',
+        {'label': 'oil',
           'codes': codesFor((c) => _matchPrefix(c, ['P052', 'P053'])),
           'active': codes.any((c) => _matchPrefix(c, ['P052', 'P053']))},
-        {'icon': '🛞', 'label': 'abs',
+        {'label': 'abs',
           'codes': codesFor(isAbsCode),
           'active': codes.any(isAbsCode)},
-        {'icon': '🛡️', 'label': 'airbag',
+        {'label': 'airbag',
           'codes': codesFor((c) => c.startsWith('B00')),
           'active': codes.any((c) => c.startsWith('B00'))},
-        {'icon': '🌡️', 'label': 'temp',
+        {'label': 'temp',
           'codes': codesFor((c) => _matchPrefix(c, ['P011', 'P012', 'P025'])),
           'active': codes.any((c) => _matchPrefix(c, ['P011', 'P012', 'P025']))},
-        {'icon': '⛽', 'label': 'fuel',
+        {'label': 'fuel',
           'codes': codesFor((c) => _matchPrefix(c, ['P008', 'P009', 'P046'])),
           'active': codes.any((c) => _matchPrefix(c, ['P008', 'P009', 'P046']))},
-        {'icon': '💨', 'label': 'exhaust',
+        {'label': 'exhaust',
           'codes': codesFor((c) => _matchPrefix(c, ['P042', 'P043', 'P044', 'P045'])),
           'active': codes.any((c) => _matchPrefix(c, ['P042', 'P043', 'P044', 'P045']))},
-        {'icon': '🔄', 'label': 'transmission',
+        {'label': 'transmission',
           'codes': codesFor((c) => _matchPrefix(c, ['P07', 'P08'])),
           'active': codes.any((c) => _matchPrefix(c, ['P07', 'P08']))},
-        {'icon': '💥', 'label': 'misfire',
+        {'label': 'misfire',
           'codes': codesFor((c) => _matchPrefix(c, ['P030', 'P032', 'P033', 'P034', 'P035'])),
           'active': codes.any((c) => _matchPrefix(c, ['P030', 'P032', 'P033', 'P034', 'P035']))},
-        {'icon': '🔌', 'label': 'o2_sensor',
+        {'label': 'o2_sensor',
           'codes': codesFor((c) => _matchPrefix(c, ['P013', 'P014', 'P015', 'P016'])),
           'active': codes.any((c) => _matchPrefix(c, ['P013', 'P014', 'P015', 'P016']))},
-        {'icon': '📊', 'label': 'fuel_trim',
+        {'label': 'fuel_trim',
           'codes': codesFor((c) => _matchPrefix(c, ['P017', 'P018'])),
           'active': codes.any((c) => _matchPrefix(c, ['P017', 'P018']))},
-        {'icon': '💉', 'label': 'injector',
+        {'label': 'injector',
           'codes': codesFor((c) => _matchPrefix(c, ['P020', 'P021'])),
           'active': codes.any((c) => _matchPrefix(c, ['P020', 'P021']))},
-        {'icon': '🌬️', 'label': 'maf_sensor',
+        {'label': 'maf_sensor',
           'codes': codesFor((c) => _matchPrefix(c, ['P010'])),
           'active': codes.any((c) => _matchPrefix(c, ['P010']))},
-        {'icon': '📡', 'label': 'network',
+        {'label': 'network',
           'codes': codesFor((c) => c.startsWith('U')),
           'active': codes.any((c) => c.startsWith('U'))},
-        {'icon': '🔧', 'label': 'service',
+        {'label': 'service',
           'codes': <String>[],
           'active': MaintenanceService.instance.dueCount > 0},
-        {'icon': '🔵', 'label': 'traction',
+        {'label': 'traction',
           'codes': codesFor(isTractionCode),
           'active': codes.any(isTractionCode)},
-        {'icon': '🚗', 'label': 'steering',
+        {'label': 'steering',
           'codes': codesFor(isSteeringCode),
           'active': codes.any(isSteeringCode)},
-        {'icon': '🌀', 'label': 'egr',
+        {'label': 'egr',
           'codes': codesFor((c) => _matchPrefix(c, ['P040', 'P041'])),
           'active': codes.any((c) => _matchPrefix(c, ['P040', 'P041']))},
-        {'icon': '⚡', 'label': 'throttle',
+        {'label': 'throttle',
           'codes': codesFor((c) => _matchPrefix(c, ['P21'])),
           'active': codes.any((c) => _matchPrefix(c, ['P21']))},
-        {'icon': '💧', 'label': 'fuel_pressure',
+        {'label': 'fuel_pressure',
           'codes': codesFor((c) => _matchPrefix(c, ['P022', 'P023', 'P024'])),
           'active': codes.any((c) => _matchPrefix(c, ['P022', 'P023', 'P024']))},
-        {'icon': '🔴', 'label': 'mil',
+        {'label': 'mil',
           'codes': <String>[],
           'active': readiness.milOn},
-        {'icon': '💡', 'label': 'body',
+        {'label': 'body',
           'codes': codesFor((c) => c.startsWith('B') && !c.startsWith('B00')),
           'active': codes.any((c) => c.startsWith('B') && !c.startsWith('B00'))},
       ];
@@ -404,6 +536,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
     'steering',
     'body',
   };
+
+  /// The module whose own fault list backs a lamp, when it could be read.
+  /// Traction / ESC usually lives in the ABS module, but its lamp is not
+  /// claimed here: which of that module's maker-specific codes are ESC
+  /// faults can't be told, and they already show under ABS.
+  static const Map<String, VehicleModule> _lampModules = {
+    'abs': VehicleModule.abs,
+    'airbag': VehicleModule.airbag,
+    'steering': VehicleModule.steering,
+    'body': VehicleModule.body,
+  };
+
+  /// Codes read from modules (pending ones without their '~'), connected
+  /// only.
+  List<String> _moduleCodes(VehicleModule? module) {
+    if (!OBDService.instance.isInitialized) return const [];
+    return [
+      for (final c in _modules[module]?.dtcs ?? const <String>[])
+        c.startsWith('~') ? c.substring(1) : c,
+    ];
+  }
+
+  int _moduleDtcCount({required bool pending}) {
+    if (!OBDService.instance.isInitialized) return 0;
+    return _modules.values
+        .expand((m) => m.dtcs)
+        .where((c) => c.startsWith('~') == pending)
+        .length;
+  }
 
   bool _matchPrefix(String code, List<String> prefixes) =>
       prefixes.any((p) => code.startsWith(p));
@@ -451,58 +612,58 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       },
       child: Scaffold(
+        backgroundColor: KitColors.screen,
         body: Stack(
           children: [
-            Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF0D0D0D), Color(0xFF0A1929)],
-              ),
-            ),
-            child: SafeArea(
-              child: Column(
-                children: [
-                  _buildHeader(),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.all(20.r),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_vin != null) _buildVinCard(),
-                      if (_vin != null) SizedBox(height: 16.h),
-                      if (MaintenanceService.instance.dueCount > 0) _buildMaintenanceAlert(),
-                      if (MaintenanceService.instance.dueCount > 0) SizedBox(height: 16.h),
-                      _buildHealthCard(),
-                      SizedBox(height: 20.h),
-                      _buildLiveDataSection(),
-                      SizedBox(height: 20.h),
-                      if (TripService.instance.isRunning) _buildTripCard(),
-                      if (TripService.instance.isRunning) SizedBox(height: 20.h),
-                      SizedBox(height: 10.h),
-                      _buildWarningLightsSection(),
-                      SizedBox(height: 30.h),
-                      _buildQuickScanButton(),
-                      SizedBox(height: 20.h),
-                      _buildMaintenanceCard(),
-                      SizedBox(height: 20.h),
-                      _buildVideoTutorialsCard(),
-                      SizedBox(height: 30.h),
-                      _buildRecentScansSection(),
-                      SizedBox(height: 80.h),
-                    ],
-                  ),
+            KitBackground(
+              child: SafeArea(
+                child: Column(
+                  children: [
+                    _buildHeader(),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 32.h),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_vin != null) ...[
+                              _buildVinCard(),
+                              SizedBox(height: 12.h),
+                            ] else if (_vinMissing) ...[
+                              _buildMakerCard(),
+                              SizedBox(height: 12.h),
+                            ],
+                            if (MaintenanceService.instance.dueCount > 0) ...[
+                              _buildMaintenanceAlert(),
+                              SizedBox(height: 12.h),
+                            ],
+                            _buildHealthCard(),
+                            SizedBox(height: 20.h),
+                            _buildLiveDataSection(),
+                            SizedBox(height: 12.h),
+                            _buildWarningLightsSection(),
+                            SizedBox(height: 16.h),
+                            _buildQuickScanButton(),
+                            if (TripService.instance.isRunning) ...[
+                              SizedBox(height: 24.h),
+                              _buildTripCard(),
+                            ],
+                            SizedBox(height: 24.h),
+                            _buildMaintenanceCard(),
+                            SizedBox(height: 12.h),
+                            _buildVideoTutorialsCard(),
+                            SizedBox(height: 24.h),
+                            _buildRecentScansSection(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
+            ),
             // ── In-app alert overlay ────────────────────────────────────
-            if (_activeAlert != null)
-              _buildAlertOverlay(_activeAlert!),
+            if (_activeAlert != null) _buildAlertOverlay(_activeAlert!),
           ],
         ),
         bottomNavigationBar: _buildBottomNavBar(),
@@ -510,151 +671,174 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Section title (the design's ".s-h"): bold title, optional trailing
+  /// widget. The title [Text] sits directly in an [Expanded] in the [Row].
+  Widget _sectionTitle(String title, {Widget? trailing, double size = 18}) {
+    return Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.title.copyWith(fontSize: size.sp),
+            ),
+          ),
+        ),
+        if (trailing != null) ...[SizedBox(width: 8.w), trailing],
+      ],
+    );
+  }
+
+  // ── Header ────────────────────────────────────────────────────────────────
+
   Widget _buildHeader() {
     final isConnected = OBDService.instance.isInitialized;
     return Padding(
-      padding: EdgeInsets.all(20.r),
-      child: isConnected ? _buildConnectedHeader() : _buildDisconnectedBanner(),
+      padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 12.h),
+      child: isConnected ? _buildConnectedHeader() : _buildDisconnectedHeader(),
     );
   }
 
-  // The whole header (adapter name, "Connected" pill, chevron) opens the
+  Widget _screenTitle() => Semantics(
+    header: true,
+    child: Text(
+      context.tr('vehicle_health'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppTextStyles.headline.copyWith(fontSize: 22.sp),
+    ),
+  );
+
+  // The whole header (title, "Connected" chip, adapter line) opens the
   // adapter screen, the only place to disconnect or switch adapters.
   Widget _buildConnectedHeader() {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _openConnectionScreen,
-      child: Row(
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                Container(
-                  width: 40.w,
-                  height: 40.h,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF00D9FF), Color(0xFFFF6B35)],
-                    ),
-                    borderRadius: BorderRadius.circular(10.r),
-                  ),
-                  child: Icon(Icons.directions_car, color: Colors.white, size: 24.r),
-                ),
-                SizedBox(width: 12.w),
-                Flexible(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        OBDService.instance.connectedDeviceName ??
-                            context.tr('dash_adapter'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 18.sp,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFFE8EAED),
-                        ),
-                      ),
-                      Text(
-                        context.tr('dash_manage_adapter'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.sp,
-                          color: const Color(0xFFE8EAED).withValues(alpha: 0.5),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(width: 8.w),
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-            decoration: BoxDecoration(
-              color: const Color(0xFF00E676).withValues(alpha: 0.1),
-              border: Border.all(color: const Color(0xFF00E676)),
-              borderRadius: BorderRadius.circular(20.r),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8.w,
-                  height: 8.h,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF00E676),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                SizedBox(width: 6.w),
-                Text(
-                  context.tr('connected'),
-                  style: TextStyle(
-                    fontSize: 12.sp,
-                    color: const Color(0xFF00E676),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(width: 6.w),
-          Icon(
-            Icons.arrow_forward_ios,
-            color: const Color(0xFF00E676).withValues(alpha: 0.7),
-            size: 14.r,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDisconnectedBanner() {
-    return GestureDetector(
-      onTap: _openConnectionScreen,
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFF6B35).withValues(alpha: 0.08),
-          border: Border.all(color: const Color(0xFFFF6B35).withValues(alpha: 0.5)),
-          borderRadius: BorderRadius.circular(14.r),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.bluetooth_disabled, color: const Color(0xFFFF6B35), size: 22.r),
-            SizedBox(width: 12.w),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final adapter =
+        OBDService.instance.connectedDeviceName ?? context.tr('dash_adapter');
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _openConnectionScreen,
+        borderRadius: BorderRadius.circular(14.r),
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 4.h),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    context.tr('obd_not_connected'),
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFFFF6B35),
+                  Expanded(child: _screenTitle()),
+                  SizedBox(width: 8.w),
+                  KitChip(context.tr('connected'), tone: KitTone.ok),
+                ],
+              ),
+              SizedBox(height: 4.h),
+              Row(
+                children: [
+                  Icon(
+                    Icons.bluetooth_rounded,
+                    color: AppColors.accentCyan,
+                    size: 14.r,
+                  ),
+                  SizedBox(width: 4.w),
+                  Flexible(
+                    child: Text(
+                      adapter,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.label.copyWith(
+                        fontSize: 12.sp,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  SizedBox(height: 2.h),
-                  Text(
-                    context.tr('tap_to_connect'),
-                    style: TextStyle(
-                      fontSize: 11.sp,
-                      color: const Color(0xFFFF6B35).withValues(alpha: 0.7),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6.w),
+                    child: Text('·', style: AppTextStyles.caption),
+                  ),
+                  Flexible(
+                    child: Text(
+                      context.tr('dash_manage_adapter'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption,
                     ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textSecondary,
+                    size: 16.r,
                   ),
                 ],
               ),
-            ),
-            Icon(Icons.arrow_forward_ios, color: const Color(0xFFFF6B35), size: 14.r),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildDisconnectedHeader() {
+    const tone = KitTone.orange;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _screenTitle()),
+            SizedBox(width: 8.w),
+            KitChip(
+              context.tr('disconnected'),
+              icon: Icons.bluetooth_disabled_rounded,
+            ),
+          ],
+        ),
+        SizedBox(height: 12.h),
+        KitCard(
+          accent: tone.solid,
+          color: Color.alphaBlend(
+            AppColors.accentOrange.withValues(alpha: 0.06),
+            KitColors.card,
+          ),
+          onTap: _openConnectionScreen,
+          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+          child: Row(
+            children: [
+              KitIconBadge(Icons.bluetooth_disabled_rounded, tone: tone),
+              SizedBox(width: 12.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('obd_not_connected'),
+                      style: AppTextStyles.body.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: tone.color,
+                      ),
+                    ),
+                    SizedBox(height: 2.h),
+                    Text(
+                      context.tr('tap_to_connect'),
+                      style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: 8.w),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: tone.color,
+                size: 22.r,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -665,7 +849,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// but are still faults).
   int get _healthScore {
     final lamps = warningLights.where((l) => l['active'] == true).length;
-    final active = lamps > _confirmedDtcs ? lamps : _confirmedDtcs;
+    final confirmed = _confirmedDtcs + _moduleDtcCount(pending: false);
+    final active = lamps > confirmed ? lamps : confirmed;
     if (active == 0) return 100;
     if (active == 1) return 80;
     if (active == 2) return 60;
@@ -682,64 +867,89 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return context.tr('dash_health_critical');
   }
 
-  Color get _healthColor {
+  KitTone get _healthTone {
     final s = _healthScore;
-    if (s >= 90) return const Color(0xFF00E676);
-    if (s >= 70) return const Color(0xFF00D9FF);
-    if (s >= 50) return const Color(0xFFFFD600);
-    if (s >= 30) return const Color(0xFFFF6B35);
-    return Colors.redAccent;
+    if (s >= 90) return KitTone.ok;
+    if (s >= 70) return KitTone.cyan;
+    if (s >= 50) return KitTone.warn;
+    if (s >= 30) return KitTone.orange;
+    return KitTone.crit;
   }
-
-  // ── Card ──────────────────────────────────────────────────────────────────
 
   // ── Alert overlay ─────────────────────────────────────────────────────────
 
   Widget _buildAlertOverlay(OBDAlert alert) {
     final isCritical = alert.severity == AlertSeverity.critical;
-    final bgColor    = isCritical ? const Color(0xFFFF1744) : const Color(0xFFFF6B35);
+    final tone = isCritical ? KitTone.crit : KitTone.orange;
 
     return Positioned(
-      top: 0, left: 0, right: 0,
+      top: 0,
+      left: 0,
+      right: 0,
       child: SafeArea(
         child: GestureDetector(
           onTap: () => setState(() => _activeAlert = null),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
+          child: Container(
             margin: EdgeInsets.all(12.r),
-            padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
             decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(16.r),
+              borderRadius: BorderRadius.circular(20.r),
               boxShadow: [
-                BoxShadow(color: bgColor.withValues(alpha: 0.6),
-                    blurRadius: 20, offset: const Offset(0, 6)),
+                BoxShadow(
+                  color: tone.solid.withValues(alpha: 0.35),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
               ],
             ),
-            child: Row(
-              children: [
-                Icon(
-                  isCritical ? Icons.warning_rounded : Icons.info_rounded,
-                  color: Colors.white, size: 28.r,
+            child: Semantics(
+              liveRegion: true,
+              child: KitCard(
+                accent: tone.solid,
+                color: Color.alphaBlend(tone.soft, KitColors.card),
+                padding: EdgeInsetsDirectional.fromSTEB(14.w, 12.h, 4.w, 12.h),
+                child: Row(
+                  children: [
+                    KitIconBadge(
+                      isCritical ? Icons.warning_rounded : Icons.info_rounded,
+                      tone: tone,
+                    ),
+                    SizedBox(width: 12.w),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            alert.title,
+                            style: AppTextStyles.body.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: tone.color,
+                            ),
+                          ),
+                          SizedBox(height: 2.h),
+                          Text(
+                            alert.message,
+                            style: AppTextStyles.label.copyWith(
+                              fontWeight: FontWeight.w400,
+                              color: AppColors.textLight,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => setState(() => _activeAlert = null),
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).closeButtonTooltip,
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: AppColors.textSecondary,
+                        size: 20.r,
+                      ),
+                    ),
+                  ],
                 ),
-                SizedBox(width: 12.w),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(alert.title,
-                          style: TextStyle(
-                              fontSize: 15.sp, fontWeight: FontWeight.w800,
-                              color: Colors.white)),
-                      SizedBox(height: 3.h),
-                      Text(alert.message,
-                          style: TextStyle(
-                              fontSize: 12.sp, color: Colors.white.withValues(alpha: 0.9))),
-                    ],
-                  ),
-                ),
-                Icon(Icons.close, color: Colors.white.withValues(alpha: 0.7), size: 18.r),
-              ],
+              ),
             ),
           ),
         ),
@@ -758,16 +968,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final manufacturer = field('manufacturer', 'vin_unknown');
     final year         = field('year', 'vin_year_unknown');
     final country      = _localizedCountry(field('country', 'vin_unknown'));
-    return Container(
-      padding: EdgeInsets.all(14.r),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.03),
-        border: Border.all(color: const Color(0xFF00D9FF).withValues(alpha: 0.3)),
-        borderRadius: BorderRadius.circular(16.r),
-      ),
+    return KitCard(
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
       child: Row(
         children: [
-          Icon(Icons.directions_car, color: const Color(0xFF00D9FF), size: 22.r),
+          const KitIconBadge(Icons.directions_car_filled_rounded),
           SizedBox(width: 12.w),
           Expanded(
             child: Column(
@@ -775,21 +980,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 Text(
                   manufacturer.isNotEmpty ? '$manufacturer  •  $year' : _vin ?? '',
-                  style: TextStyle(
-                    fontSize: 14.sp,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.body.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFFE8EAED),
                   ),
                 ),
-                if (country.isNotEmpty)
+                if (country.isNotEmpty) ...[
+                  SizedBox(height: 2.h),
                   Text(
                     '$country  •  VIN: $_vin',
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10.sp,
-                      color: const Color(0xFF00D9FF).withValues(alpha: 0.7),
-                    ),
+                    style: AppTextStyles.caption,
                   ),
+                ],
               ],
             ),
           ),
@@ -809,36 +1014,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildMaintenanceAlert() {
     final count = MaintenanceService.instance.dueCount;
-    return GestureDetector(
+    const tone = KitTone.warn;
+    return KitCard(
+      accent: tone.solid,
+      color: Color.alphaBlend(tone.soft, KitColors.card),
       onTap: () => Navigator.pushNamed(context, AppRoutes.maintenance),
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFD600).withValues(alpha: 0.08),
-          border: Border.all(color: const Color(0xFFFFD600).withValues(alpha: 0.5)),
-          borderRadius: BorderRadius.circular(14.r),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.build_outlined, color: const Color(0xFFFFD600), size: 18.r),
-            SizedBox(width: 10.w),
-            Expanded(
-              child: Text(
-                context
-                    .tr(count == 1
-                        ? 'dash_maintenance_due_one'
-                        : 'dash_maintenance_due_many')
-                    .replaceAll('{n}', '$count'),
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  color: const Color(0xFFFFD600),
-                  fontWeight: FontWeight.w600,
-                ),
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      child: Row(
+        children: [
+          Icon(Icons.build_outlined, color: tone.color, size: 20.r),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Text(
+              context
+                  .tr(count == 1
+                      ? 'dash_maintenance_due_one'
+                      : 'dash_maintenance_due_many')
+                  .replaceAll('{n}', '$count'),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tone.color,
               ),
             ),
-            Icon(Icons.arrow_forward_ios, color: const Color(0xFFFFD600), size: 12.r),
-          ],
-        ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: tone.color, size: 20.r),
+        ],
       ),
     );
   }
@@ -852,114 +1052,101 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final m = elapsed.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = elapsed.inSeconds.remainder(60).toString().padLeft(2, '0');
     final timeStr = h > 0 ? '$h:$m:$s' : '$m:$s';
+    final score = trip.driveScore;
+    final scoreTone = _driveScoreTone(score);
+    final efficiency = trip.fuelEfficiencyL100km;
 
-    return Container(
-      padding: EdgeInsets.all(18.r),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.03),
-        border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.3)),
-        borderRadius: BorderRadius.circular(18.r),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.route, color: const Color(0xFF00E676), size: 18.r),
-              SizedBox(width: 8.w),
-              Expanded(
-                child: Text(
-                  context.tr('dash_trip_computer'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15.sp,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFFE8EAED),
-                  ),
-                ),
-              ),
-              SizedBox(width: 8.w),
-              GestureDetector(
-                onTap: () => setState(() => trip.reset()),
-                child: Text(
-                  context.tr('dash_reset'),
-                  style: TextStyle(
-                    fontSize: 12.sp,
-                    color: const Color(0xFF00E676).withValues(alpha: 0.8),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 14.h),
-          Row(
-            children: [
-              _tripStat(context.tr('dash_distance'), '${trip.distanceKm.toStringAsFixed(1)} km', const Color(0xFF00D9FF)),
-              _tripStat(context.tr('dash_time'), timeStr, const Color(0xFF00E676)),
-              _tripStat(context.tr('dash_avg_speed'), '${trip.avgSpeedKmh.toStringAsFixed(0)} km/h', const Color(0xFFFFD600)),
-            ],
-          ),
-          SizedBox(height: 10.h),
-          Row(
-            children: [
-              _tripStat(context.tr('dash_fuel_used'), '${trip.fuelUsedL.toStringAsFixed(2)} L', const Color(0xFFFF6B35)),
-              _tripStat(
-                context.tr('dash_efficiency'),
-                trip.fuelEfficiencyL100km > 0
-                    ? '${trip.fuelEfficiencyL100km.toStringAsFixed(1)} L/100km'
-                    : '--',
-                const Color(0xFF9C27B0),
-              ),
-              Expanded(child: SizedBox()),
-            ],
-          ),
-          SizedBox(height: 12.h),
-          // ── Drive score ──────────────────────────────────────────────
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
-            decoration: BoxDecoration(
-              color: _driveScoreColor(trip.driveScore).withValues(alpha: 0.1),
-              border: Border.all(
-                  color: _driveScoreColor(trip.driveScore).withValues(alpha: 0.4)),
-              borderRadius: BorderRadius.circular(12.r),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle(
+          context.tr('dash_trip_computer'),
+          trailing: TextButton(
+            onPressed: () => setState(() => trip.reset()),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.accentCyan,
+              minimumSize: Size(44.r, 44.r),
+              padding: EdgeInsets.symmetric(horizontal: 10.w),
             ),
-            // Label column takes the free space (and ellipsizes); the score
-            // keeps its natural width, so the row never overflows the card.
-            child: Row(
-              children: [
-                Text('🏎️', style: TextStyle(fontSize: 20.sp)),
-                SizedBox(width: 10.w),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(context.tr('drive_score'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10.sp,
-                              color: const Color(0xFFE8EAED).withValues(alpha: 0.55))),
-                      Text(_driveScoreLabel(trip.driveScore),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13.sp,
-                              fontWeight: FontWeight.w700,
-                              color: _driveScoreColor(trip.driveScore))),
-                    ],
-                  ),
-                ),
-                SizedBox(width: 8.w),
-                Text('${trip.driveScore}',
-                    style: TextStyle(fontSize: 32.sp, fontWeight: FontWeight.w900,
-                        color: _driveScoreColor(trip.driveScore))),
-                Text(' / 100',
-                    style: TextStyle(fontSize: 12.sp,
-                        color: const Color(0xFFE8EAED).withValues(alpha: 0.4))),
-              ],
+            child: Text(
+              context.tr('dash_reset'),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppColors.accentCyan,
+              ),
             ),
           ),
-        ],
-      ),
+        ),
+        SizedBox(height: 4.h),
+        _tileRow([
+          KitMetric(
+            label: context.tr('dash_distance'),
+            value: trip.distanceKm.toStringAsFixed(1),
+            unit: context.tr('unit_km'),
+          ),
+          KitMetric(label: context.tr('dash_time'), value: timeStr),
+        ]),
+        SizedBox(height: 8.h),
+        _tileRow([
+          KitMetric(
+            label: context.tr('dash_avg_speed'),
+            value: trip.avgSpeedKmh.toStringAsFixed(0),
+            unit: context.tr('unit_kmh'),
+          ),
+          KitMetric(
+            label: context.tr('dash_efficiency'),
+            value: efficiency > 0 ? efficiency.toStringAsFixed(1) : '--',
+            unit: efficiency > 0 ? 'L/100km' : null,
+          ),
+        ]),
+        SizedBox(height: 8.h),
+        _tileRow([
+          KitMetric(
+            label: context.tr('dash_fuel_used'),
+            value: trip.fuelUsedL.toStringAsFixed(2),
+            unit: 'L',
+          ),
+          // ── Drive score ──
+          KitCard(
+            padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
+            child: MergeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  KitCaption(context.tr('drive_score')),
+                  SizedBox(height: 6.h),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text.rich(
+                        TextSpan(
+                          text: '$score',
+                          style: AppTextStyles.headline.copyWith(
+                            fontSize: 26.sp,
+                            color: scoreTone.color,
+                          ),
+                          children: [
+                            TextSpan(
+                              text: ' /100',
+                              style: AppTextStyles.caption.copyWith(
+                                fontSize: 12.sp,
+                              ),
+                            ),
+                          ],
+                        ),
+                        textDirection: TextDirection.ltr,
+                        maxLines: 1,
+                      ),
+                  ),
+                  SizedBox(height: 6.h),
+                  KitChip(_driveScoreLabel(score), tone: scoreTone),
+                ],
+              ),
+            ),
+          ),
+        ]),
+      ],
     );
   }
 
@@ -971,782 +1158,526 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return context.tr('dash_drive_aggressive');
   }
 
-  Color _driveScoreColor(int score) {
-    if (score >= 85) return const Color(0xFF00E676);
-    if (score >= 65) return const Color(0xFF00D9FF);
-    if (score >= 45) return const Color(0xFFFFD600);
-    return const Color(0xFFFF1744);
+  KitTone _driveScoreTone(int score) {
+    if (score >= 85) return KitTone.ok;
+    if (score >= 65) return KitTone.cyan;
+    if (score >= 45) return KitTone.warn;
+    return KitTone.crit;
   }
 
-  Widget _tripStat(String label, String value, Color color) {
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 10.sp,
-                  color: const Color(0xFFE8EAED).withValues(alpha: 0.55))),
-          SizedBox(height: 2.h),
-          Text(value,
-              style: TextStyle(
-                  fontSize: 14.sp,
-                  fontWeight: FontWeight.w700,
-                  color: color)),
-        ],
+  /// Two gauge cards side by side (same content height, no intrinsics).
+  Widget _gaugeRow(List<Widget> cards) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: cards[0]),
+      SizedBox(width: 8.w),
+      Expanded(child: cards[1]),
+    ],
+  );
+
+  /// Equal-height row of cards that always fills the width: null entries
+  /// (optional sensors the car doesn't report) are dropped and the remaining
+  /// cards share the row, so a partial row never leaves an empty slot.
+  Widget _tileRow(List<Widget?> tiles) {
+    final present = tiles.whereType<Widget>().toList();
+    final children = <Widget>[];
+    for (var i = 0; i < present.length; i++) {
+      if (i > 0) children.add(SizedBox(width: 8.w));
+      children.add(Expanded(child: present[i]));
+    }
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
       ),
     );
   }
 
+  // ── Health card ───────────────────────────────────────────────────────────
+
   Widget _buildHealthCard() {
     final connected = OBDService.instance.isInitialized;
-
-    return Container(
-      padding: EdgeInsets.all(20.r),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: 0.05),
-            Colors.white.withValues(alpha: 0.02),
-          ],
-        ),
-        border: Border.all(
-          color: connected
-              ? _healthColor.withValues(alpha: 0.4)
-              : const Color(0xFF00D9FF).withValues(alpha: 0.15),
-        ),
-        borderRadius: BorderRadius.circular(20.r),
-      ),
+    return KitCard(
+      padding: EdgeInsets.all(16.r),
       child: connected ? _buildHealthConnected() : _buildHealthDisconnected(),
     );
   }
 
   Widget _buildHealthConnected() {
-    return StreamBuilder<OBDLiveData>(
-      stream: OBDService.instance.liveDataStream,
-      initialData: OBDService.instance.currentData,
-      builder: (context, snapshot) {
-        final d = snapshot.data ?? const OBDLiveData();
-        final score   = _healthScore;
-        final label   = _healthLabel;
-        final hColor  = _healthColor;
-        final confirmed = _confirmedDtcs;
-        final pending   = _pendingDtcs;
+    final score = _healthScore;
+    final label = _healthLabel;
+    final tone = _healthTone;
+    final confirmed = _confirmedDtcs + _moduleDtcCount(pending: false);
+    final pending = _pendingDtcs + _moduleDtcCount(pending: true);
+    final hasCodes = confirmed > 0 || pending > 0;
 
-        final rpmStr     = d.rpm != null          ? d.rpm!.toStringAsFixed(0)               : '--';
-        final speedStr   = d.speedKmh != null     ? '${d.speedKmh!.toStringAsFixed(0)} km/h' : '--';
-        final coolantStr = d.coolantTempC != null  ? '${d.coolantTempC!.toStringAsFixed(0)}°C' : '--';
-        final fuelStr    = d.fuelLevelPct != null  ? '${d.fuelLevelPct!.toStringAsFixed(0)}%'  : '--';
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ── Header row ──────────────────────────────────────────────────
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    context.tr('vehicle_health'),
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFFE8EAED),
-                    ),
-                  ),
-                ),
-                // Score badge
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 4.h),
-                  decoration: BoxDecoration(
-                    color: hColor.withValues(alpha: 0.15),
-                    border: Border.all(color: hColor),
-                    borderRadius: BorderRadius.circular(20.r),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.favorite, color: hColor, size: 13.r),
-                      SizedBox(width: 5.w),
-                      Text(
-                        '$score%  $label',
-                        style: TextStyle(
-                          fontSize: 13.sp,
-                          fontWeight: FontWeight.w700,
-                          color: hColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-
-            // ── Health bar ──────────────────────────────────────────────────
-            SizedBox(height: 14.h),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4.r),
-              child: LinearProgressIndicator(
-                value: score / 100,
-                minHeight: 6.h,
-                backgroundColor: Colors.white.withValues(alpha: 0.08),
-                valueColor: AlwaysStoppedAnimation<Color>(hColor),
-              ),
-            ),
-
-            // ── DTC alert ───────────────────────────────────────────────────
-            if (confirmed > 0 || pending > 0) ...[
-              SizedBox(height: 10.h),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFF6B35).withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(8.r),
-                  border: Border.all(
-                    color: const Color(0xFFFF6B35).withValues(alpha: 0.4),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: const Color(0xFFFF6B35), size: 14.r),
-                    SizedBox(width: 6.w),
-                    Expanded(
-                      child: Text(
-                        context
-                            .tr(confirmed == 0
-                                ? (pending == 1
-                                    ? 'dash_pending_only_one'
-                                    : 'dash_pending_only_many')
-                                : confirmed == 1
-                                    ? 'dash_fault_code_n'
-                                    : 'dash_fault_codes_n')
-                            .replaceAll('{n}', '${confirmed == 0 ? pending : confirmed}'),
-                        style: TextStyle(
-                          fontSize: 12.sp,
-                          color: const Color(0xFFFF6B35),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    // Pending (mode 07) codes: not confirmed faults yet.
-                    if (confirmed > 0 && pending > 0) ...[
-                      SizedBox(width: 6.w),
-                      Text(
-                        context
-                            .tr('dash_pending_codes_n')
-                            .replaceAll('{n}', '$pending'),
-                        style: TextStyle(
-                          fontSize: 11.sp,
-                          color: const Color(0xFFFFD600),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-
-            // ── Live metrics grid ────────────────────────────────────────────
-            SizedBox(height: 16.h),
-            Row(
-              children: [
-                _buildMetricTile(Icons.speed,        'RPM',     rpmStr,     const Color(0xFF00D9FF)),
-                SizedBox(width: 10.w),
-                _buildMetricTile(Icons.directions_car, context.tr('dash_speed'),  speedStr,   const Color(0xFF00E676)),
-              ],
-            ),
-            SizedBox(height: 10.h),
-            Row(
-              children: [
-                _buildMetricTile(Icons.thermostat,   context.tr('dash_coolant'), coolantStr, const Color(0xFFFFD600)),
-                SizedBox(width: 10.w),
-                _buildMetricTile(Icons.local_gas_station, context.tr('fuel'), fuelStr,   const Color(0xFFFF6B35)),
-              ],
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildHealthDisconnected() {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(height: 8.h),
         Row(
           children: [
-            Container(
-              width: 48.w,
-              height: 48.h,
-              decoration: BoxDecoration(
-                color: const Color(0xFF00D9FF).withValues(alpha: 0.08),
-                shape: BoxShape.circle,
-                border: Border.all(
-                    color: const Color(0xFF00D9FF).withValues(alpha: 0.3)),
-              ),
-              child: Icon(Icons.bluetooth_searching,
-                  color: const Color(0xFF00D9FF), size: 24.r),
-            ),
-            SizedBox(width: 16.w),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    context.tr('vehicle_health'),
-                    style: TextStyle(
-                      fontSize: 16.sp,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFFE8EAED),
-                    ),
-                  ),
+                  KitCaption(context.tr('dash_overall_health')),
                   SizedBox(height: 4.h),
                   Text(
-                    context.tr('dash_connect_for_health'),
-                    style: TextStyle(
-                      fontSize: 12.sp,
-                      color: const Color(0xFFE8EAED).withValues(alpha: 0.5),
-                      height: 1.4,
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.headline.copyWith(
+                      fontSize: 24.sp,
+                      color: tone.color,
                     ),
                   ),
+                  if (!hasCodes && !_scanningDtcs) ...[
+                    SizedBox(height: 2.h),
+                    Text(
+                      context.tr('dash_no_issues'),
+                      style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+                    ),
+                  ],
                 ],
+              ),
+            ),
+            SizedBox(width: 12.w),
+            Semantics(
+              label: '${context.tr('dash_overall_health')}: $score / 100',
+              child: KitHealthRing(
+                score: score,
+                color: tone.solid,
+                size: 96,
+                stroke: 10,
               ),
             ),
           ],
         ),
-        SizedBox(height: 16.h),
-        // Placeholder metric tiles
-        Row(
-          children: [
-            _buildMetricTile(Icons.speed,        'RPM',     '--', Colors.white24),
-            SizedBox(width: 10.w),
-            _buildMetricTile(Icons.directions_car, context.tr('dash_speed'),  '--', Colors.white24),
-          ],
-        ),
-        SizedBox(height: 10.h),
-        Row(
-          children: [
-            _buildMetricTile(Icons.thermostat,   context.tr('dash_coolant'), '--', Colors.white24),
-            SizedBox(width: 10.w),
-            _buildMetricTile(Icons.local_gas_station, context.tr('fuel'), '--', Colors.white24),
-          ],
-        ),
-        SizedBox(height: 8.h),
+
+        // ── DTC alert ───────────────────────────────────────────────────
+        if (hasCodes) ...[
+          SizedBox(height: 12.h),
+          _buildFaultLine(confirmed, pending),
+        ],
       ],
     );
   }
 
-  Widget _buildMetricTile(IconData icon, String label, String value, Color color) {
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(12.r),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: color, size: 18.r),
-            SizedBox(width: 10.w),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 10.sp,
-                      color: const Color(0xFFE8EAED).withValues(alpha: 0.55),
-                    ),
-                  ),
-                  SizedBox(height: 2.h),
-                  Text(
-                    value,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15.sp,
-                      fontWeight: FontWeight.w700,
-                      color: color == Colors.white24
-                          ? const Color(0xFFE8EAED).withValues(alpha: 0.2)
-                          : color,
-                    ),
-                  ),
-                ],
+  Widget _buildFaultLine(int confirmed, int pending) {
+    final tone = confirmed > 0 ? KitTone.orange : KitTone.warn;
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+      decoration: BoxDecoration(
+        color: tone.soft,
+        borderRadius: BorderRadius.circular(12.r),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: tone.color, size: 16.r),
+          SizedBox(width: 8.w),
+          Expanded(
+            child: Text(
+              context
+                  .tr(confirmed == 0
+                      ? (pending == 1
+                          ? 'dash_pending_only_one'
+                          : 'dash_pending_only_many')
+                      : confirmed == 1
+                          ? 'dash_fault_code_n'
+                          : 'dash_fault_codes_n')
+                  .replaceAll('{n}', '${confirmed == 0 ? pending : confirmed}'),
+              style: AppTextStyles.label.copyWith(
+                fontSize: 12.sp,
+                fontWeight: FontWeight.w600,
+                color: tone.color,
               ),
             ),
+          ),
+          // Pending (mode 07) codes: not confirmed faults yet.
+          if (confirmed > 0 && pending > 0) ...[
+            SizedBox(width: 6.w),
+            KitChip(
+              context.tr('dash_pending_codes_n').replaceAll('{n}', '$pending'),
+              tone: KitTone.warn,
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
+
+  Widget _buildHealthDisconnected() {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              KitCaption(context.tr('dash_overall_health')),
+              SizedBox(height: 4.h),
+              Text(
+                '--',
+                style: AppTextStyles.headline.copyWith(
+                  fontSize: 24.sp,
+                  color: AppColors.textMuted,
+                ),
+              ),
+              SizedBox(height: 2.h),
+              Text(
+                context.tr('dash_connect_for_health'),
+                style: AppTextStyles.caption.copyWith(
+                  fontSize: 12.sp,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(width: 12.w),
+        // Empty ring: no score until a scan has run.
+        Container(
+          width: 96.r,
+          height: 96.r,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: KitColors.track, width: 10.r),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            Icons.bluetooth_searching_rounded,
+            color: AppColors.textSecondary,
+            size: 28.r,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Live data ─────────────────────────────────────────────────────────────
 
   Widget _buildLiveDataSection() {
     return StreamBuilder<OBDLiveData>(
       stream: OBDService.instance.liveDataStream,
       initialData: OBDService.instance.currentData,
-      builder: (context, snapshot) {
-        final d = snapshot.data ?? const OBDLiveData();
-        return Container(
-          padding: EdgeInsets.all(20.r),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.03),
-            border: Border.all(
-              color: const Color(0xFF00D9FF).withValues(alpha: 0.2),
+      builder: (context, _) {
+        // The service's snapshot, not the builder's: StreamBuilder keeps its
+        // last event across a disconnect / drop (and a reconnect), while
+        // OBDService resets currentData on each — so the tiles go back to
+        // '--' instead of freezing the last readings as if live. It is the
+        // event just delivered while polling.
+        final d = OBDService.instance.currentData;
+        final connected = OBDService.instance.isInitialized;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    context.tr('live_data'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.title,
+                  ),
+                ),
+                if (connected) ...[
+                  Semantics(
+                    button: true,
+                    child: Material(
+                      color: Colors.transparent,
+                      shape: const StadiumBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () =>
+                            Navigator.pushNamed(context, AppRoutes.liveGraph),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: 40.r),
+                          child: Center(
+                            widthFactor: 1,
+                            child: KitChip(
+                              context.tr('graph'),
+                              tone: KitTone.cyan,
+                              icon: Icons.show_chart_rounded,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 10.w),
+                  // Live indicator.
+                  Container(
+                    width: 8.r,
+                    height: 8.r,
+                    decoration: BoxDecoration(
+                      color: AppColors.statusOk,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(color: AppColors.statusOk, blurRadius: 6.r),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ),
-            borderRadius: BorderRadius.circular(20.r),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.speed, color: Color(0xFF00D9FF), size: 20.r),
-                  SizedBox(width: 8.w),
-                  Expanded(
-                    child: Text(
-                      context.tr('live_data'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16.sp,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFE8EAED),
-                      ),
-                    ),
-                  ),
-                  if (OBDService.instance.isInitialized) ...[
-                    GestureDetector(
-                      onTap: () => Navigator.pushNamed(context, AppRoutes.liveGraph),
-                      child: Container(
-                        padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF00D9FF).withValues(alpha: 0.1),
-                          border: Border.all(color: const Color(0xFF00D9FF).withValues(alpha: 0.4)),
-                          borderRadius: BorderRadius.circular(8.r),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.show_chart, color: const Color(0xFF00D9FF), size: 13.r),
-                            SizedBox(width: 4.w),
-                            Text(context.tr('graph'), style: TextStyle(fontSize: 11.sp, color: const Color(0xFF00D9FF), fontWeight: FontWeight.w600)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: 8.w),
-                    Container(
-                      width: 8.w, height: 8.h,
-                      decoration: const BoxDecoration(
-                          color: Color(0xFF00E676), shape: BoxShape.circle),
-                    ),
-                  ],
-                ],
-              ),
-              SizedBox(height: 12.h),
-              // ── Arc gauges: RPM + Speed ──────────────────────────────────
-              Row(
-                children: [
-                  Expanded(
-                    child: OBDGauge(
-                      value: d.rpm,
-                      max: 8000,
-                      label: 'RPM',
-                      unit: 'rpm',
-                      color: const Color(0xFF00D9FF),
-                      dangerAt: 6500,
-                    ),
-                  ),
-                  SizedBox(width: 8.w),
-                  Expanded(
-                    child: OBDGauge(
-                      value: d.speedKmh,
-                      max: 240,
-                      label: context.tr('dash_speed'),
-                      unit: 'km/h',
-                      color: const Color(0xFF00E676),
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(height: 10.h),
-              // ── Coolant tile (stays as number) ───────────────────────────
-              Row(
-                children: [
-                  _buildLiveTile(
-                    context.tr('dash_coolant'),
-                    d.coolantTempC != null ? d.coolantTempC!.toStringAsFixed(0) : '--',
-                    '°C',
-                    Icons.thermostat,
-                    d.coolantTempC != null && d.coolantTempC! >= 105
-                        ? const Color(0xFFFF1744)
-                        : const Color(0xFFFFD600),
-                  ),
-                  SizedBox(width: 10.w),
-                  _buildLiveTile(
-                    context.tr('dash_air_temp'),
-                    d.intakeAirTempC != null ? '${d.intakeAirTempC!.toStringAsFixed(0)}°C' : '--',
-                    '',
-                    Icons.air,
-                    d.intakeAirTempC != null && d.intakeAirTempC! > 60
-                        ? const Color(0xFFFF1744)
-                        : const Color(0xFF00D9FF),
-                  ),
-                  SizedBox(width: 10.w),
-                  _buildLiveTile(
-                    context.tr('battery'),
-                    d.batteryVoltage != null ? '${d.batteryVoltage!.toStringAsFixed(1)}V' : '--',
-                    '',
-                    Icons.battery_charging_full,
-                    d.batteryVoltage != null && d.batteryVoltage! < 11.5
-                        ? const Color(0xFFFF1744)
-                        : const Color(0xFF00E676),
-                  ),
-                ],
-              ),
-              SizedBox(height: 10.h),
-              Row(
-                children: [
-                  // Diesels (and some petrol cars) report the pedal, not a
-                  // throttle plate.
-                  if (_isDiesel ||
-                      (d.throttlePct == null && d.acceleratorPedalPct != null))
-                    _buildLiveTile(
-                      context.tr('accel_pedal'),
-                      d.acceleratorPedalPct != null
-                          ? d.acceleratorPedalPct!.toStringAsFixed(1)
-                          : '--',
-                      '%',
-                      Icons.tune,
-                      const Color(0xFFFF6B35),
-                    )
-                  else
-                    _buildLiveTile(
-                      context.tr('throttle'),
-                      d.throttlePct != null ? d.throttlePct!.toStringAsFixed(1) : '--',
-                      '%',
-                      Icons.tune,
-                      const Color(0xFFFF6B35),
-                    ),
-                  SizedBox(width: 10.w),
-                  _buildLiveTile(
-                    context.tr('fuel'),
-                    d.fuelLevelPct != null ? d.fuelLevelPct!.toStringAsFixed(1) : '--',
-                    '%',
-                    Icons.local_gas_station,
-                    const Color(0xFFFF6B35),
-                  ),
-                  SizedBox(width: 10.w),
-                  _buildLiveTile(
-                    context.tr('dash_engine_load'),
-                    d.engineLoad != null ? d.engineLoad!.toStringAsFixed(1) : '--',
-                    '%',
-                    Icons.settings,
-                    const Color(0xFF9C27B0),
-                  ),
-                ],
-              ),
-              SizedBox(height: 10.h),
-              SizedBox(height: 10.h),
-              // ── MAP + Timing advance (diesel: rail pressure + oil temp) ──
-              Row(
-                children: [
-                  _buildLiveTile(
-                    context.tr('dash_map'),
-                    d.mapKpa != null ? '${d.mapKpa!.toStringAsFixed(0)} kPa' : '--',
-                    '',
-                    Icons.compress,
-                    const Color(0xFF00BCD4),
-                  ),
-                  SizedBox(width: 10.w),
-                  if (_isDiesel) ...[
-                    _buildRailPressureTile(d.fuelRailPressureKpa),
-                    SizedBox(width: 10.w),
-                    _buildOilTempTile(d.oilTempC),
-                  ] else ...[
-                    _buildTimingTile(d.timingAdvanceDeg),
-                    SizedBox(width: 10.w),
-                    // GDI petrol engines may report rail pressure too.
-                    if (d.fuelRailPressureKpa != null)
-                      _buildRailPressureTile(d.fuelRailPressureKpa)
-                    else
-                      Expanded(child: SizedBox()),
-                  ],
-                ],
-              ),
-              // ── Fuel trim Bank 1 + oil temp (petrol only) ────────────────
-              if (!_isDiesel) ...[
-                SizedBox(height: 10.h),
-                Row(
-                  children: [
-                    _buildFuelTrimTile('STFT B1', d.fuelTrimShortPct, ''),
-                    SizedBox(width: 10.w),
-                    _buildFuelTrimTile('LTFT B1', d.fuelTrimLongPct, ''),
-                    SizedBox(width: 10.w),
-                    _buildOilTempTile(d.oilTempC),
-                  ],
+            SizedBox(height: 8.h),
+            // ── Arc gauges: RPM + Speed ──────────────────────────────────
+            _gaugeRow([
+              KitCard(
+                padding: EdgeInsets.fromLTRB(12.w, 12.h, 12.w, 10.h),
+                child: OBDGauge(
+                  value: d.rpm,
+                  unsupported: d.isUnsupported(OBDReading.rpm),
+                  unsupportedLabel: context.tr('dash_lamp_na'),
+                  max: 8000,
+                  label: 'RPM',
+                  unit: 'rpm',
+                  color: AppColors.accentCyan,
+                  dangerAt: 6500,
                 ),
-              ],
-              // ── Fuel trim Bank 2 (V6/V8) ─────────────────────────────────
-              if (d.fuelTrimShortB2 != null || d.fuelTrimLongB2 != null) ...[
-                SizedBox(height: 10.h),
-                Row(
-                  children: [
-                    _buildFuelTrimTile('STFT B2', d.fuelTrimShortB2, ''),
-                    SizedBox(width: 10.w),
-                    _buildFuelTrimTile('LTFT B2', d.fuelTrimLongB2, ''),
-                    SizedBox(width: 10.w),
-                    Expanded(child: SizedBox()),
-                  ],
+              ),
+              KitCard(
+                padding: EdgeInsets.fromLTRB(12.w, 12.h, 12.w, 10.h),
+                child: OBDGauge(
+                  value: d.speedKmh,
+                  unsupported: d.isUnsupported(OBDReading.speed),
+                  unsupportedLabel: context.tr('dash_lamp_na'),
+                  max: 240,
+                  label: context.tr('dash_speed'),
+                  unit: context.tr('unit_kmh'),
+                  color: AppColors.accentOrange,
                 ),
-              ],
-              // ── O2 sensor voltages (diesel: only if it reports any) ──────
-              if (!_isDiesel ||
-                  d.o2B1S1Voltage != null ||
-                  d.lambdaB1S1 != null ||
-                  d.o2B1S2Voltage != null) ...[
-                SizedBox(height: 10.h),
-                Row(
-                  children: [
-                    // Wide-band upstream sensors report λ instead of volts.
-                    if (d.o2B1S1Voltage == null && d.lambdaB1S1 != null)
-                      _buildLambdaTile('O2 B1S1', d.lambdaB1S1!)
-                    else
-                      _buildO2Tile('O2 B1S1', d.o2B1S1Voltage),
-                    SizedBox(width: 10.w),
-                    _buildO2Tile('O2 B1S2', d.o2B1S2Voltage),
-                    SizedBox(width: 10.w),
-                    _buildO2Tile('O2 B2S1', d.o2B2S1Voltage),
-                  ],
+              ),
+            ]),
+            SizedBox(height: 8.h),
+            _tileRow([
+              _LiveTile(
+                label: context.tr('dash_coolant'),
+                value: d.coolantTempC != null
+                    ? d.coolantTempC!.toStringAsFixed(0)
+                    : '--',
+                unsupported: d.isUnsupported(OBDReading.coolantTemp),
+                unit: '°C',
+                status: d.coolantTempC != null && d.coolantTempC! >= 105
+                    ? KitTone.crit
+                    : null,
+              ),
+              _LiveTile(
+                label: context.tr('dash_air_temp'),
+                value: d.intakeAirTempC != null
+                    ? d.intakeAirTempC!.toStringAsFixed(0)
+                    : '--',
+                unsupported: d.isUnsupported(OBDReading.intakeAirTemp),
+                unit: '°C',
+                status: d.intakeAirTempC != null && d.intakeAirTempC! > 60
+                    ? KitTone.crit
+                    : null,
+              ),
+              _LiveTile(
+                label: context.tr('battery'),
+                value: d.batteryVoltage != null
+                    ? d.batteryVoltage!.toStringAsFixed(1)
+                    : '--',
+                unsupported: d.isUnsupported(OBDReading.batteryVoltage),
+                unit: 'V',
+                status: d.batteryVoltage != null && d.batteryVoltage! < 11.5
+                    ? KitTone.crit
+                    : null,
+              ),
+            ]),
+            SizedBox(height: 8.h),
+            _tileRow([
+              // Diesels (and some petrol cars) report the pedal, not a
+              // throttle plate.
+              if (_isDiesel ||
+                  (d.throttlePct == null && d.acceleratorPedalPct != null))
+                _LiveTile(
+                  label: context.tr('accel_pedal'),
+                  value: d.acceleratorPedalPct != null
+                      ? d.acceleratorPedalPct!.toStringAsFixed(1)
+                      : '--',
+                  unsupported: d.isUnsupported(OBDReading.acceleratorPedal),
+                  unit: '%',
+                )
+              else
+                _LiveTile(
+                  label: context.tr('throttle'),
+                  value: d.throttlePct != null
+                      ? d.throttlePct!.toStringAsFixed(1)
+                      : '--',
+                  unsupported: d.isUnsupported(OBDReading.throttle),
+                  unit: '%',
                 ),
+              _LiveTile(
+                label: context.tr('fuel'),
+                value: d.fuelLevelPct != null
+                    ? d.fuelLevelPct!.toStringAsFixed(1)
+                    : '--',
+                unsupported: d.isUnsupported(OBDReading.fuelLevel),
+                unit: '%',
+              ),
+              _LiveTile(
+                label: context.tr('dash_engine_load'),
+                value: d.engineLoad != null
+                    ? d.engineLoad!.toStringAsFixed(1)
+                    : '--',
+                unsupported: d.isUnsupported(OBDReading.engineLoad),
+                unit: '%',
+              ),
+            ]),
+            SizedBox(height: 8.h),
+            // ── MAP + Timing advance (diesel: rail pressure + oil temp) ──
+            _tileRow([
+              _LiveTile(
+                label: context.tr('dash_map'),
+                value: d.mapKpa != null
+                    ? d.mapKpa!.toStringAsFixed(0)
+                    : '--',
+                unsupported: d.isUnsupported(OBDReading.map),
+                unit: 'kPa',
+              ),
+              if (_isDiesel) ...[
+                _buildRailPressureTile(d),
+                _buildOilTempTile(d),
+              ] else ...[
+                _buildTimingTile(d),
+                // GDI petrol engines may report rail pressure too.
+                if (d.fuelRailPressureKpa != null)
+                  _buildRailPressureTile(d),
               ],
+            ]),
+            // ── Fuel trim Bank 1 + oil temp (petrol only) ────────────────
+            if (!_isDiesel) ...[
+              SizedBox(height: 8.h),
+              _tileRow([
+                _buildFuelTrimTile('STFT B1', d, OBDReading.fuelTrimShortB1),
+                _buildFuelTrimTile('LTFT B1', d, OBDReading.fuelTrimLongB1),
+                _buildOilTempTile(d),
+              ]),
             ],
-          ),
+            // ── Fuel trim Bank 2 (V6/V8) ─────────────────────────────────
+            if (d.fuelTrimShortB2 != null || d.fuelTrimLongB2 != null) ...[
+              SizedBox(height: 8.h),
+              _tileRow([
+                _buildFuelTrimTile('STFT B2', d, OBDReading.fuelTrimShortB2),
+                _buildFuelTrimTile('LTFT B2', d, OBDReading.fuelTrimLongB2),
+              ]),
+            ],
+            // ── O2 sensor voltages (diesel: only if it reports any) ──────
+            if (!_isDiesel ||
+                d.o2B1S1Voltage != null ||
+                d.lambdaB1S1 != null ||
+                d.o2B1S2Voltage != null) ...[
+              SizedBox(height: 8.h),
+              _tileRow([
+                // Wide-band upstream sensors report λ instead of volts.
+                if (d.o2B1S1Voltage == null && d.lambdaB1S1 != null)
+                  _buildLambdaTile('O2 B1S1', d.lambdaB1S1!)
+                else
+                  _buildO2Tile('O2 B1S1', d, OBDReading.o2B1S1),
+                _buildO2Tile('O2 B1S2', d, OBDReading.o2B1S2),
+                _buildO2Tile('O2 B2S1', d, OBDReading.o2B2S1),
+              ]),
+            ],
+          ],
         );
       },
     );
   }
 
-  Widget _buildLiveTile(
-    String label,
-    String value,
-    String unit,
-    IconData icon,
-    Color color,
-  ) {
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.all(12.r),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(12.r),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 18.r),
-            SizedBox(height: 6.h),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.sp,
-                color: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-              ),
-            ),
-            SizedBox(height: 4.h),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 16.sp,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-            Text(
-              unit,
-              style: TextStyle(
-                fontSize: 9.sp,
-                color: color.withValues(alpha: 0.7),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // Fuel trim tile: colour-codes the value (green = normal, red = lean/rich).
-  Widget _buildFuelTrimTile(String label, double? value, String tooltip) {
+  // Fuel trim tile: green = normal (±10 %), yellow = moderate (±20 %),
+  // red = severe lean / rich.
+  Widget _buildFuelTrimTile(String label, OBDLiveData d, OBDReading reading) {
+    final value = d.valueOf(reading);
     final hasValue = value != null;
-    final color = hasValue
-        ? (value.abs() <= 10
-            ? const Color(0xFF00E676)   // normal ±10 %
-            : value.abs() <= 20
-                ? const Color(0xFFFFD600) // moderate ±20 %
-                : const Color(0xFFFF1744)) // severe > 20 %
-        : Colors.white24;
+    final status = !hasValue
+        ? null
+        : value.abs() <= 10
+        ? KitTone.ok
+        : value.abs() <= 20
+        ? KitTone.warn
+        : KitTone.crit;
     final prefix = hasValue && value > 0 ? '+' : '';
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.all(12.r),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(12.r),
-        ),
-        child: Column(
-          children: [
-            Icon(Icons.track_changes, color: color, size: 18.r),
-            SizedBox(height: 6.h),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.sp,
-                color: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-              ),
-            ),
-            SizedBox(height: 4.h),
-            Text(
-              hasValue ? '$prefix${value.toStringAsFixed(1)}' : '--',
-              style: TextStyle(
-                fontSize: 16.sp,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-            Text(
-              '%',
-              style: TextStyle(fontSize: 9.sp, color: color.withValues(alpha: 0.7)),
-            ),
-          ],
-        ),
-      ),
+    return _LiveTile(
+      label: label,
+      value: hasValue ? '$prefix${value.toStringAsFixed(1)}' : '--',
+      unsupported: d.isUnsupported(reading),
+      unit: '%',
+      status: status,
     );
   }
 
-  Widget _buildO2Tile(String label, double? voltage) {
+  Widget _buildO2Tile(String label, OBDLiveData d, OBDReading reading) {
+    final voltage = d.valueOf(reading);
     // O2 sensor voltage 0–1.275 V.
     // < 0.1 V  = lean   (or sensor cold/dead)
     // 0.1–0.9  = cycling — healthy, engine controlling fuel properly
     // > 0.9 V  = rich
     // ~0.45 V  = stuck — sensor dead or lazy
-    Color color;
-    String status;
+    final KitTone? status;
     if (voltage == null) {
-      color = Colors.white24;
-      status = '--';
+      status = null;
     } else if (voltage < 0.1) {
-      color = const Color(0xFFFFD600); // lean
-      status = '${voltage.toStringAsFixed(2)}V';
+      status = KitTone.warn; // lean
     } else if (voltage > 0.9) {
-      color = const Color(0xFFFF6B35); // rich
-      status = '${voltage.toStringAsFixed(2)}V';
+      status = KitTone.orange; // rich
     } else if ((voltage - 0.45).abs() < 0.05) {
-      color = const Color(0xFFFF1744); // stuck ~0.45V → dead sensor
-      status = '${voltage.toStringAsFixed(2)}V';
+      status = KitTone.crit; // stuck ~0.45V → dead sensor
     } else {
-      color = const Color(0xFF00E676); // cycling normally
-      status = '${voltage.toStringAsFixed(2)}V';
+      status = KitTone.ok; // cycling normally
     }
-
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.all(12.r),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(12.r),
-        ),
-        child: Column(
-          children: [
-            Icon(Icons.sensors, color: color, size: 18.r),
-            SizedBox(height: 6.h),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.sp,
-                color: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-              ),
-            ),
-            SizedBox(height: 4.h),
-            Text(
-              status,
-              style: TextStyle(
-                fontSize: 14.sp,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-          ],
-        ),
-      ),
+    return _LiveTile(
+      label: label,
+      value: voltage != null ? voltage.toStringAsFixed(2) : '--',
+      unsupported: d.isUnsupported(reading),
+      unit: 'V',
+      status: status,
     );
   }
 
-  Widget _buildTimingTile(double? deg) {
+  Widget _buildTimingTile(OBDLiveData d) {
+    final deg = d.timingAdvanceDeg;
     // Green: normal advance (> 0°). Yellow: light retard (-5 to 0°).
     // Red: heavy knock retard (< -5°) — ECU protecting engine from damage.
-    Color color;
+    final KitTone? status;
     if (deg == null) {
-      color = Colors.white24;
+      status = null;
     } else if (deg >= 0) {
-      color = const Color(0xFF00E676);
+      status = KitTone.ok;
     } else if (deg >= -5) {
-      color = const Color(0xFFFFD600);
+      status = KitTone.warn;
     } else {
-      color = const Color(0xFFFF1744);
+      status = KitTone.crit;
     }
     final prefix = deg != null && deg > 0 ? '+' : '';
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.all(12.r),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(12.r),
-        ),
-        child: Column(
-          children: [
-            Icon(Icons.flash_on, color: color, size: 18.r),
-            SizedBox(height: 6.h),
-            Text(context.tr('timing'),
-                style: TextStyle(
-                    fontSize: 10.sp,
-                    color: const Color(0xFFE8EAED).withValues(alpha: 0.6))),
-            SizedBox(height: 4.h),
-            Text(
-              deg != null ? '$prefix${deg.toStringAsFixed(1)}°' : '--',
-              style: TextStyle(
-                  fontSize: 15.sp, fontWeight: FontWeight.w700, color: color),
-            ),
-          ],
-        ),
-      ),
+    return _LiveTile(
+      label: context.tr('timing'),
+      value: deg != null ? '$prefix${deg.toStringAsFixed(1)}°' : '--',
+      unsupported: d.isUnsupported(OBDReading.timingAdvance),
+      status: status,
     );
   }
 
-  Widget _buildOilTempTile(double? oilTempC) {
-    return _buildLiveTile(
-      context.tr('dash_oil_temp'),
-      oilTempC != null ? '${oilTempC.toStringAsFixed(0)}°C' : '--',
-      '',
-      Icons.oil_barrel,
-      oilTempC != null && oilTempC > 130
-          ? const Color(0xFFFF1744)
-          : const Color(0xFF00E676),
+  Widget _buildOilTempTile(OBDLiveData d) {
+    final oilTempC = d.oilTempC;
+    return _LiveTile(
+      label: context.tr('dash_oil_temp'),
+      value: oilTempC != null ? oilTempC.toStringAsFixed(0) : '--',
+      unsupported: d.isUnsupported(OBDReading.oilTemp),
+      unit: '°C',
+      status: oilTempC != null && oilTempC > 130 ? KitTone.crit : null,
     );
   }
 
   // Fuel rail gauge pressure, shown in MPa (common-rail diesel: ~25–35 MPa
   // at idle, up to ~200 MPa under load; GDI petrol: ~4–20 MPa).
-  Widget _buildRailPressureTile(double? kpa) {
-    return _buildLiveTile(
-      context.tr('rail_pressure'),
-      kpa != null ? (kpa / 1000).toStringAsFixed(1) : '--',
-      'MPa',
-      Icons.water_drop,
-      const Color(0xFF00BCD4),
+  Widget _buildRailPressureTile(OBDLiveData d) {
+    final kpa = d.fuelRailPressureKpa;
+    return _LiveTile(
+      label: context.tr('rail_pressure'),
+      value: kpa != null ? (kpa / 1000).toStringAsFixed(1) : '--',
+      unsupported: d.isUnsupported(OBDReading.fuelRailPressure),
+      unit: 'MPa',
     );
   }
 
@@ -1754,214 +1685,240 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // Wide-band sensor equivalence ratio: 1.00 = stoichiometric.
     // Petrol closed loop holds ~0.97–1.03; outside that it runs rich (< 1)
     // or lean (> 1). Diesels run lean (λ well above 1) by design.
-    final Color color;
+    final KitTone status;
     if (_isDiesel || (lambda - 1).abs() <= 0.03) {
-      color = const Color(0xFF00E676);
+      status = KitTone.ok;
     } else if (lambda < 1) {
-      color = const Color(0xFFFF6B35); // rich
+      status = KitTone.orange; // rich
     } else {
-      color = const Color(0xFFFFD600); // lean
+      status = KitTone.warn; // lean
     }
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.all(12.r),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(12.r),
-        ),
-        child: Column(
-          children: [
-            Icon(Icons.sensors, color: color, size: 18.r),
-            SizedBox(height: 6.h),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.sp,
-                color: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-              ),
-            ),
-            SizedBox(height: 4.h),
-            Text(
-              'λ ${lambda.toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 14.sp,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-          ],
-        ),
-      ),
+    return _LiveTile(
+      label: label,
+      value: 'λ ${lambda.toStringAsFixed(2)}',
+      status: status,
     );
   }
+
+  // ── Warning lights ────────────────────────────────────────────────────────
 
   Widget _buildWarningLightsSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.warning_amber, color: Color(0xFFFF6B35), size: 20.r),
-            SizedBox(width: 10.w),
-            Text(
+    final connected = OBDService.instance.isInitialized;
+    return KitCard(
+      padding: EdgeInsets.fromLTRB(10.w, 6.h, 10.w, 12.h),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsetsDirectional.only(start: 4.w),
+            child: _sectionTitle(
               context.tr('warning_lights'),
-              style: TextStyle(
-                fontSize: 18.sp,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFFE8EAED),
+              size: 16,
+              trailing: _scanningDtcs
+                  ? Padding(
+                      padding: EdgeInsets.all(13.r),
+                      child: SizedBox.square(
+                        dimension: 18.r,
+                        child: const CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.accentCyan,
+                        ),
+                      ),
+                    )
+                  : connected
+                  ? IconButton(
+                      onPressed: () {
+                        _fetchDtcsAndUpdateLights();
+                        _scanModules();
+                      },
+                      tooltip: context.tr('dash_refresh_lamps'),
+                      icon: Icon(
+                        Icons.refresh_rounded,
+                        color: AppColors.accentCyan,
+                        size: 22.r,
+                      ),
+                    )
+                  // Same height as the button, so the grid doesn't jump.
+                  : SizedBox(height: 44.r),
+            ),
+          ),
+          SizedBox(height: 4.h),
+          GridView.builder(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4,
+              crossAxisSpacing: 6.w,
+              mainAxisSpacing: 6.w,
+              // Dot + up to two label lines.
+              mainAxisExtent: 26.h + 13.r + 2 * 11.sp * 1.3 + 2,
+            ),
+            itemCount: warningLights.length,
+            itemBuilder: (context, index) {
+              final light = warningLights[index];
+              return _buildWarningLight(
+                light['label'] as String,
+                light['active'] as bool,
+                light['codes'] as List<String>,
+              );
+            },
+          ),
+          SizedBox(height: 12.h),
+          _buildLampLegend(),
+          if (connected) ...[
+            SizedBox(height: 10.h),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4.w),
+              child: Row(
+                key: const ValueKey('dash_lamps_limited_note'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    color: AppColors.accentCyan,
+                    size: 16.r,
+                  ),
+                  SizedBox(width: 8.w),
+                  Expanded(
+                    child: Text(
+                      context.tr('dash_lamps_limited_body'),
+                      style: AppTextStyles.caption.copyWith(height: 1.5),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const Spacer(),
-            if (_scanningDtcs)
-              SizedBox(
-                width: 18.r,
-                height: 18.r,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: const Color(0xFF00D9FF),
-                ),
-              )
-            else if (OBDService.instance.isInitialized)
-              GestureDetector(
-                onTap: _fetchDtcsAndUpdateLights,
-                child: Icon(Icons.refresh, color: const Color(0xFF00D9FF), size: 20.r),
-              ),
           ],
-        ),
-        SizedBox(height: 15.h),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 4,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 1,
-          ),
-          itemCount: warningLights.length,
-          itemBuilder: (context, index) {
-            final light = warningLights[index];
-            return _buildWarningLight(
-              light['icon'] as String,
-              light['label'] as String,
-              light['active'] as bool,
-              light['codes'] as List<String>,
-            );
-          },
-        ),
-        if (OBDService.instance.isInitialized) ...[
-          SizedBox(height: 12.h),
-          Row(
-            key: const ValueKey('dash_lamps_limited_note'),
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.info_outline,
-                color: const Color(0xFF00D9FF),
-                size: 16.r,
-              ),
-              SizedBox(width: 8.w),
-              Expanded(
-                child: Text(
-                  context.tr('dash_lamps_limited_body'),
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    height: 1.4,
-                    color: const Color(0xFFE8EAED).withValues(alpha: 0.6),
-                  ),
-                ),
-              ),
-            ],
-          ),
         ],
-      ],
+      ),
     );
   }
 
-  Widget _buildWarningLight(String icon, String label, bool dtcActive, List<String> codes) {
+  /// What the dot colors mean — grey is "not readable", never "OK".
+  Widget _buildLampLegend() {
+    Widget item(Color dot, String key) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8.r,
+          height: 8.r,
+          decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+        ),
+        SizedBox(width: 5.w),
+        Text(context.tr(key), style: AppTextStyles.caption),
+      ],
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 4.w),
+      child: Wrap(
+        spacing: 14.w,
+        runSpacing: 6.h,
+        children: [
+          item(AppColors.statusOk, 'dash_lamp_ok'),
+          item(AppColors.statusWarning, 'dash_lamp_warn'),
+          item(AppColors.statusCritical, 'dash_lamp_crit'),
+          item(AppColors.textMuted, 'dash_lamp_na'),
+        ],
+      ),
+    );
+  }
+
+  /// Lamps whose reported fault is serious enough to show red: a misfire
+  /// (can destroy the catalytic converter) or an airbag fault (code), and
+  /// engine overheating or oil over-temperature (live sensor).
+  bool _isSevereLamp(String label, bool dtcActive, bool sensorActive) =>
+      switch (label) {
+        'misfire' || 'airbag' => dtcActive,
+        'temp' || 'oil' => sensorActive,
+        _ => false,
+      };
+
+  Widget _buildWarningLight(
+    String label,
+    bool scanActive,
+    List<String> scanCodes,
+  ) {
+    final connected = OBDService.instance.isInitialized;
+    // The lamp's own module, when it was read: its codes count like the
+    // standard scan's, and an empty list is a real "OK".
+    final module = connected ? _modules[_lampModules[label]] : null;
+    final moduleRead = module?.wasRead ?? false;
+    final moduleCodes = _moduleCodes(_lampModules[label]);
+    final codes = <String>{...scanCodes, ...moduleCodes}.toList();
+    final dtcActive = scanActive || moduleCodes.isNotEmpty;
     // Light activates from a DTC match OR from a live sensor threshold.
     // The service light follows the maintenance tracker directly, so it
-    // stays current after the user logs a service.
+    // stays current after the user logs a service (connected or not).
     final sensorActive = _sensorWarnings[label] ?? false;
+    final serviceDue = MaintenanceService.instance.dueCount > 0;
     final active = label == 'service'
-        ? MaintenanceService.instance.dueCount > 0
-        : dtcActive || sensorActive;
+        ? serviceDue
+        : connected && (dtcActive || sensorActive);
     // Not reachable by a standard scan and nothing reported: "N/A", not OK.
-    final unreadable =
-        !active &&
-        OBDService.instance.isInitialized &&
+    final unreadable = !active &&
+        connected &&
+        !moduleRead &&
         _notStandardObdLamps.contains(label);
-    return GestureDetector(
+
+    final LampState state;
+    if (active) {
+      state = _isSevereLamp(label, dtcActive, sensorActive)
+          ? LampState.crit
+          : LampState.warn;
+    } else if (label == 'service' || (connected && !unreadable)) {
+      state = LampState.ok;
+    } else {
+      // Unreadable by OBD-II, or no adapter to read it with.
+      state = LampState.unavailable;
+    }
+
+    return KitLampTile(
       key: unreadable ? ValueKey('dash_lamp_na_$label') : null,
+      label: context.tr(label),
+      state: state,
+      semanticsValue: context.tr(switch (state) {
+        LampState.ok => 'dash_lamp_ok',
+        LampState.warn => 'dash_lamp_warn',
+        LampState.crit => 'dash_lamp_crit',
+        LampState.unavailable => 'dash_lamp_na',
+      }),
       onTap: active && codes.isNotEmpty
-          ? () => _showDtcBottomSheet(context, icon, label, codes)
+          ? () => _showDtcBottomSheet(context, label, codes, state)
           : unreadable
           ? () => ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(content: Text(context.tr('dash_lamps_limited_body'))),
-            )
-          : null,
-      child: Container(
-        decoration: BoxDecoration(
-          color: active
-              ? const Color(0xFFFF6B35).withValues(alpha: 0.1)
-              : Colors.white.withValues(alpha: 0.03),
-          border: Border.all(
-            color: active
-                ? const Color(0xFFFF6B35)
-                : Colors.white.withValues(alpha: 0.1),
-          ),
-          borderRadius: BorderRadius.circular(15.r),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              icon,
-              style: TextStyle(
-                // Smaller on "N/A" tiles so the extra line fits the square.
-                fontSize: unreadable ? 20.sp : 28.sp,
-                color: active ? null : Colors.grey,
-              ),
-            ),
-            SizedBox(height: unreadable ? 4.h : 8.h),
-            Text(
-              context.tr(label),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 9.sp,
-                color: active
-                    ? const Color(0xFFFF6B35)
-                    : const Color(0xFFE8EAED).withValues(alpha: 0.5),
-              ),
-            ),
-            if (unreadable)
-              Text(
-                context.tr('dash_lamp_na'),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 8.sp,
-                  height: 1.1,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF00D9FF).withValues(alpha: 0.8),
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  // The module's own answer, when there was one to record:
+                  // it is the difference between "we asked the wrong
+                  // address" and "the module is there and refused".
+                  content: Text(
+                    [
+                      context.tr('dash_lamps_limited_body'),
+                      ?module?.detail,
+                    ].join('\n\n'),
+                  ),
+                  duration: const Duration(seconds: 12),
                 ),
-              ),
-          ],
-        ),
-      ),
+              )
+          : null,
     );
   }
 
   void _showDtcBottomSheet(
     BuildContext ctx,
-    String icon,
     String label,
     List<String> codes,
+    LampState state,
   ) {
     final repo = _dtcRepo;
     final langCode = Localizations.localeOf(ctx).languageCode;
     final isArabic = langCode == 'ar';
+    final tone = state == LampState.crit ? KitTone.crit : KitTone.warn;
+    // Only a lamp whose own module we read can be cleared: mode 04 reaches
+    // the engine only, and clearing that instead would leave this light on.
+    final clearable = _clearableModule(label);
 
     showModalBottomSheet(
       context: ctx,
@@ -1973,11 +1930,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         maxChildSize: 0.92,
         builder: (_, scrollCtrl) => Container(
           decoration: BoxDecoration(
-            color: const Color(0xFF0D1B2A),
+            color: KitColors.screen,
             borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
-            border: Border.all(
-              color: const Color(0xFFFF6B35).withValues(alpha: 0.4),
-            ),
+            border: Border.all(color: KitColors.line),
           ),
           child: Column(
             children: [
@@ -1988,7 +1943,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   width: 40.w,
                   height: 4.h,
                   decoration: BoxDecoration(
-                    color: Colors.white24,
+                    color: KitColors.raised,
                     borderRadius: BorderRadius.circular(2.r),
                   ),
                 ),
@@ -1998,32 +1953,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 16.h),
                 child: Row(
                   children: [
-                    Text(icon, style: TextStyle(fontSize: 28.sp)),
+                    KitIconBadge(_lampIcon(label), tone: tone, size: 44),
                     SizedBox(width: 12.w),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          ctx.tr(label),
-                          style: TextStyle(
-                            fontSize: 18.sp,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFFFF6B35),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            ctx.tr(label),
+                            style: AppTextStyles.title.copyWith(
+                              color: tone.color,
+                            ),
                           ),
-                        ),
-                        Text(
-                          '${codes.length} ${ctx.tr(codes.length == 1 ? 'code_detected' : 'codes_detected')}',
-                          style: TextStyle(
-                            fontSize: 12.sp,
-                            color: Colors.white54,
+                          Text(
+                            '${codes.length} ${ctx.tr(codes.length == 1 ? 'code_detected' : 'codes_detected')}',
+                            style: AppTextStyles.caption.copyWith(
+                              fontSize: 12.sp,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
-              const Divider(color: Colors.white12, height: 1),
+              const Divider(color: KitColors.line, height: 1),
               // Code list
               Expanded(
                 child: ListView.builder(
@@ -2038,6 +1992,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
               ),
+              if (clearable != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
+                  child: KitButton(
+                    label: ctx.tr('clear_module'),
+                    icon: Icons.delete_sweep_outlined,
+                    variant: KitButtonVariant.ghost,
+                    onPressed: () => _clearModule(ctx, label),
+                  ),
+                ),
             ],
           ),
         ),
@@ -2045,260 +2009,237 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildQuickScanButton() {
-    return GestureDetector(
-      onTap: () {
-        Navigator.pushNamed(context, AppRoutes.diagnosticCodes);
-      },
-      child: Container(
-        padding: EdgeInsets.all(20.r),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF00D9FF), Color(0xFFFF6B35)],
+  /// The module a lamp's codes came from, when they came from one we
+  /// read. Null for the standard-OBD lamps, whose codes the engine holds.
+  VehicleModule? _clearableModule(String label) {
+    final module = _lampModules[label];
+    if (module == null) return null;
+    return (_modules[module]?.wasRead ?? false) ? module : null;
+  }
+
+  /// Clears one module's stored codes, after saying plainly what that
+  /// does and does not do, then re-reads the module so the screen shows
+  /// whether the fault came straight back.
+  Future<void> _clearModule(BuildContext sheetCtx, String label) async {
+    final module = _clearableModule(label);
+    if (module == null) return;
+    final confirmed = await showDialog<bool>(
+      context: sheetCtx,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogCtx.tr('clear_module_title'),
+          style: AppTextStyles.title,
+        ),
+        content: Text(
+          dialogCtx.tr('clear_module_body'),
+          style: AppTextStyles.caption,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(dialogCtx.tr('cancel')),
           ),
-          borderRadius: BorderRadius.circular(20.r),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF00D9FF).withValues(alpha: 0.3),
-              blurRadius: 20,
-              offset: const Offset(0, 10),
-            ),
-          ],
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(dialogCtx.tr('clear_module')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final result = await OBDService.instance.clearModuleDtcs(_vin, module);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            result.ok
+                ? context.tr('clear_module_done')
+                : [
+                    context.tr('clear_module_failed'),
+                    ?result.detail,
+                  ].join('\n\n'),
+          ),
+          duration: const Duration(seconds: 8),
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.tr('quick_scan'),
-                    style: TextStyle(
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                  SizedBox(height: 5.h),
-                  Text(
-                    context.tr('run_diagnostics'),
-                    style: TextStyle(
-                      fontSize: 13.sp,
-                      color: Colors.white.withValues(alpha: 0.8),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              width: 50.w,
-              height: 50.h,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.play_arrow,
-                color: Colors.white,
-                size: 30.r,
-              ),
-            ),
-          ],
+      );
+    // The module is the truth: read it again rather than assume the
+    // codes are gone.
+    if (result.ok) await _scanModules();
+  }
+
+  /// Line icon for a warning-light family (DTC sheet header).
+  static IconData _lampIcon(String label) => switch (label) {
+    'battery' => Icons.battery_alert_rounded,
+    'oil' => Icons.oil_barrel_outlined,
+    'abs' => Icons.album_outlined,
+    'airbag' => Icons.airline_seat_recline_normal_rounded,
+    'temp' => Icons.thermostat_rounded,
+    'fuel' || 'fuel_pressure' => Icons.local_gas_station_outlined,
+    'exhaust' || 'egr' => Icons.air_rounded,
+    'transmission' => Icons.settings_input_component_outlined,
+    'misfire' => Icons.local_fire_department_outlined,
+    'o2_sensor' || 'maf_sensor' => Icons.sensors_rounded,
+    'fuel_trim' => Icons.tune_rounded,
+    'injector' => Icons.water_drop_outlined,
+    'network' => Icons.lan_outlined,
+    'traction' => Icons.track_changes_rounded,
+    'steering' => Icons.trip_origin_rounded,
+    'throttle' => Icons.speed_rounded,
+    'body' => Icons.lightbulb_outline_rounded,
+    _ => Icons.warning_amber_rounded,
+  };
+
+  // ── Quick scan ────────────────────────────────────────────────────────────
+
+  Widget _buildQuickScanButton() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        KitButton(
+          label: context.tr('quick_scan'),
+          icon: Icons.manage_search_rounded,
+          onPressed: () =>
+              Navigator.pushNamed(context, AppRoutes.diagnosticCodes),
         ),
+        SizedBox(height: 6.h),
+        Text(
+          context.tr('run_diagnostics'),
+          textAlign: TextAlign.center,
+          style: AppTextStyles.caption,
+        ),
+      ],
+    );
+  }
+
+  /// Entry card (maintenance tracker, video tutorials): tinted icon badge,
+  /// title + subtitle, chevron.
+  Widget _entryCard({
+    required IconData icon,
+    required KitTone tone,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return KitCard(
+      onTap: onTap,
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 14.h),
+      child: Row(
+        children: [
+          KitIconBadge(icon, tone: tone, size: 44),
+          SizedBox(width: 12.w),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.body.copyWith(
+                    fontSize: 16.sp,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(height: 2.h),
+                Text(
+                  subtitle,
+                  style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: 8.w),
+          Icon(
+            Icons.chevron_right_rounded,
+            color: AppColors.textSecondary,
+            size: 22.r,
+          ),
+        ],
       ),
     );
   }
 
   // Permanent entry to the maintenance tracker — the due banner only shows
   // once a logged service falls due, which needs the tracker first.
-  Widget _buildMaintenanceCard() {
-    const accent = Color(0xFFFFD600);
-    return GestureDetector(
-      onTap: () => Navigator.pushNamed(context, AppRoutes.maintenance),
-      child: Container(
-        padding: EdgeInsets.all(20.r),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.05),
-          border: Border.all(color: accent.withValues(alpha: 0.3)),
-          borderRadius: BorderRadius.circular(20.r),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 50.w,
-              height: 50.h,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.car_repair, color: accent, size: 28.r),
-            ),
-            SizedBox(width: 16.w),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.tr('maintenance_tracker'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFFE8EAED),
-                    ),
-                  ),
-                  SizedBox(height: 4.h),
-                  Text(
-                    context.tr('dash_maintenance_sub'),
-                    style: TextStyle(
-                      fontSize: 13.sp,
-                      color: const Color(0xFFE8EAED).withValues(alpha: 0.7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.arrow_forward_ios, color: accent, size: 16.r),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildMaintenanceCard() => _entryCard(
+    icon: Icons.car_repair_rounded,
+    tone: KitTone.warn,
+    title: context.tr('maintenance_tracker'),
+    subtitle: context.tr('dash_maintenance_sub'),
+    onTap: () => Navigator.pushNamed(context, AppRoutes.maintenance),
+  );
 
-  Widget _buildVideoTutorialsCard() {
-    return GestureDetector(
-      onTap: () {
-        Navigator.pushNamed(context, AppRoutes.videoTutorials);
-      },
-      child: Container(
-        padding: EdgeInsets.all(20.r),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.05),
-          border: Border.all(color: const Color(0xFF00D9FF).withValues(alpha: 0.3)),
-          borderRadius: BorderRadius.circular(20.r),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 50.w,
-              height: 50.h,
-              decoration: BoxDecoration(
-                color: const Color(0xFF00D9FF).withValues(alpha: 0.2),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.video_library,
-                color: Color(0xFF00D9FF),
-                size: 28.r,
-              ),
-            ),
-            SizedBox(width: 16.w),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.tr('video_tutorials'),
-                    style: TextStyle(
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFE8EAED),
-                    ),
-                  ),
-                  SizedBox(height: 4.h),
-                  Text(
-                    context.tr('learn_to_fix'),
-                    style: TextStyle(
-                      fontSize: 13.sp,
-                      color: const Color(0xFFE8EAED).withValues(alpha: 0.7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              Icons.arrow_forward_ios,
-              color: Color(0xFF00D9FF),
-              size: 16.r,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildVideoTutorialsCard() => _entryCard(
+    icon: Icons.video_library_rounded,
+    tone: KitTone.cyan,
+    title: context.tr('video_tutorials'),
+    subtitle: context.tr('learn_to_fix'),
+    onTap: () => Navigator.pushNamed(context, AppRoutes.videoTutorials),
+  );
 
   Widget _buildRecentScansSection() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Row(
-                children: [
-                  Icon(Icons.history, color: Color(0xFF00D9FF), size: 20.r),
-                  SizedBox(width: 10.w),
-                  Flexible(
-                    child: Text(
-                      context.tr('recent_scans'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18.sp,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFE8EAED),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+        _sectionTitle(
+          context.tr('recent_scans'),
+          trailing: TextButton(
+            onPressed: () => Navigator.pushNamed(context, '/history'),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.accentCyan,
+              minimumSize: Size(44.r, 44.r),
+              padding: EdgeInsets.symmetric(horizontal: 10.w),
             ),
-            TextButton(
-              onPressed: () {
-                Navigator.pushNamed(context, '/history');
-              },
-              child: Text(
-                context.tr('history'),
-                style: TextStyle(color: Color(0xFF00D9FF), fontSize: 14.sp),
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: 15.h),
-        Container(
-          padding: EdgeInsets.all(20.r),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.03),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-          child: Center(
             child: Text(
-              context.tr('no_scans_yet'),
-              style: TextStyle(
-                fontSize: 14.sp,
-                color: const Color(0xFFE8EAED).withValues(alpha: 0.4),
+              context.tr('history'),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppColors.accentCyan,
               ),
             ),
+          ),
+        ),
+        SizedBox(height: 4.h),
+        KitCard(
+          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 20.h),
+          child: Column(
+            children: [
+              const KitIconBadge(
+                Icons.history_toggle_off_rounded,
+                tone: KitTone.neutral,
+              ),
+              SizedBox(height: 10.h),
+              Text(
+                context.tr('no_scans_yet'),
+                textAlign: TextAlign.center,
+                style: AppTextStyles.label.copyWith(
+                  fontWeight: FontWeight.w400,
+                  color: AppColors.textSecondary,
+                  height: 1.5,
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
+  // ── Bottom navigation ─────────────────────────────────────────────────────
+
   Widget _buildBottomNavBar() {
     return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF0D0D0D).withValues(alpha: 0.95),
-        border: Border(
-          top: BorderSide(color: const Color(0xFF00D9FF).withValues(alpha: 0.2)),
-        ),
+      decoration: const BoxDecoration(
+        color: KitColors.navBar,
+        border: Border(top: BorderSide(color: KitColors.line)),
       ),
       child: SafeArea(
+        top: false,
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 10.h),
+          padding: EdgeInsets.fromLTRB(4.w, 6.h, 4.w, 6.h),
           child: Row(
             children: [
               Expanded(child: _buildNavItem(Icons.home, context.tr('home'), 0)),
@@ -2315,51 +2256,172 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildNavItem(IconData icon, String label, int index) {
     final isSelected = _selectedIndex == index;
+    final color = isSelected ? AppColors.accentCyan : AppColors.textSecondary;
 
-    return GestureDetector(
-      onTap: () {
-        // Home is this screen; the other tabs are pushed on top of it.
-        final route = switch (index) {
-          1 => AppRoutes.diagnosticCodes,
-          2 => AppRoutes.smartKey,
-          3 => AppRoutes.history,
-          4 => AppRoutes.settings,
-          _ => null,
-        };
-        setState(() => _selectedIndex = index);
-        if (route == null) return;
-        // Highlight the tab while its screen is up, then give the highlight
-        // back to Home when the user returns to the dashboard.
-        Navigator.pushNamed(context, route).then((_) {
-          if (mounted) setState(() => _selectedIndex = 0);
-        });
-      },
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 4.w, vertical: 8.h),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? const Color(0xFF00D9FF).withValues(alpha: 0.1)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12.r),
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14.r),
+        onTap: () {
+          // Home is this screen; the other tabs are pushed on top of it.
+          final route = switch (index) {
+            1 => AppRoutes.diagnosticCodes,
+            2 => AppRoutes.smartKey,
+            3 => AppRoutes.history,
+            4 => AppRoutes.settings,
+            _ => null,
+          };
+          setState(() => _selectedIndex = index);
+          if (route == null) return;
+          // Highlight the tab while its screen is up, then give the highlight
+          // back to Home when the user returns to the dashboard.
+          Navigator.pushNamed(context, route).then((_) {
+            if (mounted) setState(() => _selectedIndex = 0);
+          });
+        },
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 4.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 4.h),
+                decoration: BoxDecoration(
+                  color: isSelected ? KitTone.cyan.soft : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12.r),
+                ),
+                child: Icon(icon, color: color, size: 22.r),
+              ),
+              SizedBox(height: 4.h),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.caption.copyWith(
+                  color: color,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+// ── Live-data tile ───────────────────────────────────────────────────────────
+
+/// One live parameter: grey caption, big left-to-right reading with a small
+/// unit, and an optional status dot (green / yellow / orange / red). The
+/// reading turns yellow / orange / red when out of range; '--' (no data) is
+/// muted, and so is the "N/A" shown instead when the car is known not to
+/// provide the reading ([unsupported]). The value and the unit are separate [Text]s laid out left to right
+/// (units here are symbols: °C, V, %, kPa, MPa) with the same thin gap in
+/// every tile — callers pass the bare number as [value] and the symbol as
+/// [unit], never a pre-joined "13.9V".
+class _LiveTile extends StatelessWidget {
+  const _LiveTile({
+    required this.label,
+    required this.value,
+    this.unit = '',
+    this.status,
+    this.unsupported = false,
+  });
+
+  final String label;
+
+  /// Without a value: this car doesn't have the reading ("N/A"), as opposed
+  /// to '--' while it hasn't arrived yet.
+  final bool unsupported;
+  final String value;
+  final String unit;
+  final KitTone? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final noData = value == '--';
+    final text = noData && unsupported ? context.tr('dash_lamp_na') : value;
+    final s = status;
+    final valueColor = noData
+        ? AppColors.textMuted
+        : (s == null || s == KitTone.ok)
+        ? AppColors.textLight
+        : s.color;
+    return KitCard(
+      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 12.h),
+      child: MergeSemantics(
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              color: isSelected
-                  ? const Color(0xFF00D9FF)
-                  : const Color(0xFFE8EAED).withValues(alpha: 0.5),
-              size: 24.r,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.caption.copyWith(height: 1.3),
+                  ),
+                ),
+                if (s != null && !noData) ...[
+                  SizedBox(width: 4.w),
+                  Padding(
+                    padding: EdgeInsets.only(top: 4.h),
+                    child: Container(
+                      width: 7.r,
+                      height: 7.r,
+                      decoration: BoxDecoration(
+                        color: s.solid,
+                        shape: BoxShape.circle,
+                        boxShadow: [BoxShadow(color: s.solid, blurRadius: 5.r)],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
-            SizedBox(height: 5.h),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.sp,
-                color: isSelected
-                    ? const Color(0xFF00D9FF)
-                    : const Color(0xFFE8EAED).withValues(alpha: 0.5),
+            const Spacer(),
+            SizedBox(height: 6.h),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                textDirection: TextDirection.ltr,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    text,
+                    key: noData && unsupported
+                        ? const ValueKey('live_tile_na')
+                        : null,
+                    maxLines: 1,
+                    textDirection: noData && unsupported
+                        ? null
+                        : TextDirection.ltr,
+                    style: AppTextStyles.headline.copyWith(
+                      fontSize: 19.sp,
+                      color: valueColor,
+                    ),
+                  ),
+                  if (unit.isNotEmpty && !noData) ...[
+                    // Thin space (~1/6 em of the 19 sp reading).
+                    SizedBox(width: 3.w),
+                    Text(
+                      unit,
+                      textDirection: TextDirection.ltr,
+                      style: AppTextStyles.caption.copyWith(fontSize: 10.sp),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
@@ -2407,7 +2469,7 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
     }
     if (!mounted) return;
     setState(() {
-      _enDesc = en ?? 'No description available.';
+      _enDesc = en; // null → localized "no description" at build time
       _arDesc = ar;
       _loading = false;
     });
@@ -2421,106 +2483,98 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: EdgeInsets.only(bottom: 14.h),
-      padding: EdgeInsets.all(16.r),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
-        border: Border.all(color: const Color(0xFFFF6B35).withValues(alpha: 0.3)),
-        borderRadius: BorderRadius.circular(16.r),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Code badge + YouTube button
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 5.h),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFF6B35).withValues(alpha: 0.15),
-                  border: Border.all(color: const Color(0xFFFF6B35)),
-                  borderRadius: BorderRadius.circular(8.r),
-                ),
-                child: Text(
-                  widget.code,
-                  style: TextStyle(
-                    fontSize: 15.sp,
-                    fontWeight: FontWeight.w800,
-                    color: const Color(0xFFFF6B35),
-                    letterSpacing: 1.5,
-                  ),
-                ),
-              ),
-              GestureDetector(
-                onTap: _openYoutube,
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 5.h),
-                  decoration: BoxDecoration(
-                    color: Colors.red.withValues(alpha: 0.12),
-                    border: Border.all(color: Colors.red.shade400),
-                    borderRadius: BorderRadius.circular(8.r),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.play_circle_fill, color: Colors.red.shade400, size: 16.r),
-                      SizedBox(width: 5.w),
-                      Text(
-                        'YouTube Fix',
-                        style: TextStyle(
-                          fontSize: 12.sp,
-                          color: Colors.red.shade400,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 12.h),
-          // Description
-          if (_loading)
+    final en = _enDesc ?? context.tr('dtc_no_description');
+    final showAr = widget.isArabic && _arDesc != null && _arDesc != _enDesc;
+    return Padding(
+      padding: EdgeInsets.only(bottom: 12.h),
+      child: KitCard(
+        padding: EdgeInsets.all(14.r),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Code + YouTube link
             Row(
               children: [
-                SizedBox(
-                  width: 14.r, height: 14.r,
-                  child: const CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00D9FF)),
+                Expanded(
+                  child: Text(
+                    widget.code,
+                    textDirection: TextDirection.ltr,
+                    textAlign: TextAlign.start,
+                    style: AppTextStyles.headline.copyWith(fontSize: 18.sp),
+                  ),
                 ),
-                SizedBox(width: 10.w),
-                Text(
-                  'Loading description...',
-                  style: TextStyle(fontSize: 13.sp, color: Colors.white38),
+                SizedBox(width: 8.w),
+                Semantics(
+                  button: true,
+                  link: true,
+                  child: Material(
+                    color: Colors.transparent,
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: _openYoutube,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: 40.r),
+                        child: Center(
+                          widthFactor: 1,
+                          child: KitChip(
+                            context.tr('dash_youtube_fix'),
+                            tone: KitTone.crit,
+                            icon: Icons.play_circle_outline_rounded,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
-            )
-          else ...[
-            // English description always shown
-            Text(
-              _enDesc!,
-              style: TextStyle(fontSize: 13.sp, color: const Color(0xFFE8EAED), height: 1.5),
             ),
-            // Arabic description shown below when app is in Arabic
-            if (widget.isArabic && _arDesc != null && _arDesc != _enDesc) ...[
-              SizedBox(height: 8.h),
-              const Divider(color: Colors.white12, height: 1),
-              SizedBox(height: 8.h),
-              Directionality(
-                textDirection: TextDirection.rtl,
-                child: Text(
-                  _arDesc!,
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    color: const Color(0xFF00D9FF),
-                    height: 1.5,
+            SizedBox(height: 8.h),
+            // Description
+            if (_loading)
+              Row(
+                children: [
+                  SizedBox.square(
+                    dimension: 14.r,
+                    child: const CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.accentCyan,
+                    ),
                   ),
+                  SizedBox(width: 10.w),
+                  Text(
+                    context.tr('dash_loading_desc'),
+                    style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+                  ),
+                ],
+              )
+            else ...[
+              // Arabic UI: the Arabic description first, the English
+              // original under it; otherwise just the English one.
+              if (showAr) ...[
+                Text(
+                  _arDesc!,
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w400,
+                    height: 1.6,
+                  ),
+                ),
+                SizedBox(height: 8.h),
+                const Divider(color: KitColors.line, height: 1),
+                SizedBox(height: 8.h),
+              ],
+              Text(
+                en,
+                textDirection: _enDesc != null ? TextDirection.ltr : null,
+                style: AppTextStyles.label.copyWith(
+                  fontWeight: FontWeight.w400,
+                  height: 1.5,
+                  color: showAr ? AppColors.textSecondary : AppColors.textLight,
                 ),
               ),
             ],
           ],
-        ],
+        ),
       ),
     );
   }

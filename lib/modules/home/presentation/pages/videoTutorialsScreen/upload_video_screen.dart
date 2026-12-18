@@ -4,6 +4,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 
 /// Screen for uploading a tutorial video with metadata and optional tools list.
 ///
@@ -60,46 +62,39 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.backgroundDark, AppColors.backgroundDarkBlue],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
             children: [
               _buildHeader(),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.all(20.r),
+                  padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 24.h),
                   child: Form(
                     key: _formKey,
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _buildUnavailableNotice(),
-                        SizedBox(height: 20.h),
+                        SizedBox(height: 18.h),
                         _buildVideoUploadSection(),
-                        SizedBox(height: 25.h),
+                        SizedBox(height: 18.h),
                         _buildThumbnailSection(),
-                        SizedBox(height: 25.h),
+                        SizedBox(height: 18.h),
                         _buildTitleField(),
-                        SizedBox(height: 20.h),
+                        SizedBox(height: 18.h),
                         _buildDescriptionField(),
-                        SizedBox(height: 25.h),
+                        SizedBox(height: 18.h),
                         _buildCodeSelector(),
-                        SizedBox(height: 20.h),
+                        SizedBox(height: 18.h),
                         _buildDifficultySelector(),
-                        SizedBox(height: 20.h),
+                        SizedBox(height: 18.h),
                         _buildCostSelector(),
-                        SizedBox(height: 25.h),
+                        SizedBox(height: 10.h),
                         _buildToolsSection(),
-                        SizedBox(height: 30.h),
+                        SizedBox(height: 24.h),
                         _buildUploadButton(),
-                        SizedBox(height: 20.h),
                       ],
                     ),
                   ),
@@ -114,44 +109,34 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
 
   Widget _buildHeader() {
     return Padding(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsetsDirectional.fromSTEB(4.w, 8.h, 16.w, 8.h),
       child: Row(
         children: [
           IconButton(
+            tooltip: context.tr('cancel'),
             icon: Icon(Icons.close, color: AppColors.accentCyan, size: 24.r),
             onPressed: () => Navigator.pop(context),
           ),
-          Text(
-            context.tr('upload_tutorial'),
-            style: TextStyle(
-              fontSize: 24.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
-            ),
-          ),
+          Expanded(child: KitHeader(context.tr('upload_tutorial'))),
         ],
       ),
     );
   }
 
   Widget _buildUnavailableNotice() {
-    return Container(
+    return KitCard(
       padding: EdgeInsets.all(12.r),
-      decoration: BoxDecoration(
-        color: AppColors.accentOrange.withValues(alpha: 0.1),
-        border: Border.all(
-          color: AppColors.accentOrange.withValues(alpha: 0.4),
-        ),
-        borderRadius: BorderRadius.circular(12.r),
-      ),
       child: Row(
         children: [
-          Icon(Icons.info_outline, color: AppColors.accentOrange, size: 20.r),
-          SizedBox(width: 10.w),
+          KitIconBadge(Icons.info_outline_rounded, tone: KitTone.warn, size: 34),
+          SizedBox(width: 12.w),
           Expanded(
             child: Text(
               context.tr('tutorial_upload_unavailable'),
-              style: TextStyle(fontSize: 13.sp, color: AppColors.textLight),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w400,
+                color: AppColors.textSecondary,
+              ),
             ),
           ),
         ],
@@ -194,61 +179,50 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
   }
 
   Widget _buildVideoUploadSection() {
+    final picked = _video != null;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('video_file')),
-        GestureDetector(
+        KitCard(
           onTap: _pickVideo,
-          child: Container(
-            height: 180.h,
-            decoration: BoxDecoration(
-              color: AppColors.white.withValues(alpha: 0.05),
-              border: Border.all(
-                color: _videoMissing
-                    ? const Color(0xFFFF1744)
-                    : AppColors.accentCyan.withValues(alpha: 0.3),
-                width: 2,
-                style: BorderStyle.solid,
+          accent: _videoMissing
+              ? KitTone.crit.solid
+              : (picked ? KitTone.ok.solid : AppColors.accentCyan),
+          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 22.h),
+          child: Column(
+            children: [
+              KitIconBadge(
+                picked ? Icons.movie_outlined : Icons.cloud_upload_outlined,
+                tone: _videoMissing
+                    ? KitTone.crit
+                    : (picked ? KitTone.ok : KitTone.cyan),
+                size: 52,
               ),
-              borderRadius: BorderRadius.circular(20.r),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  _video == null ? Icons.cloud_upload : Icons.movie,
-                  size: 60.r,
-                  color: AppColors.accentCyan.withValues(alpha: 0.7),
+              SizedBox(height: 12.h),
+              Text(
+                _video?.name ?? context.tr('tap_select_video'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.body.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: picked ? AppColors.textLight : AppColors.accentCyan,
                 ),
-                SizedBox(height: 15.h),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16.w),
-                  child: Text(
-                    _video?.name ?? context.tr('tap_select_video'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 16.sp,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.accentCyan,
-                    ),
-                  ),
+              ),
+              SizedBox(height: 4.h),
+              Text(
+                _videoMissing
+                    ? context.tr('video_required')
+                    : context.tr('video_constraints'),
+                textAlign: TextAlign.center,
+                style: AppTextStyles.caption.copyWith(
+                  fontSize: 12.sp,
+                  color: _videoMissing
+                      ? KitTone.crit.color
+                      : AppColors.textSecondary,
                 ),
-                SizedBox(height: 8.h),
-                Text(
-                  _videoMissing
-                      ? context.tr('video_required')
-                      : context.tr('video_constraints'),
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    color: _videoMissing
-                        ? const Color(0xFFFF1744)
-                        : AppColors.textLight.withValues(alpha: 0.6),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ],
@@ -256,85 +230,79 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
   }
 
   Widget _buildThumbnailSection() {
+    final picked = _thumbnail != null;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('thumbnail')),
-        GestureDetector(
+        KitCard(
           onTap: _pickThumbnail,
-          child: Container(
-            height: 120.h,
-            decoration: BoxDecoration(
-              color: AppColors.white.withValues(alpha: 0.05),
-              border: Border.all(
-                color: AppColors.accentCyan.withValues(alpha: 0.3),
+          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 14.h),
+          child: Row(
+            children: [
+              KitIconBadge(
+                picked ? Icons.check_circle_outline_rounded : Icons.image_outlined,
+                tone: picked ? KitTone.ok : KitTone.cyan,
+                size: 40,
               ),
-              borderRadius: BorderRadius.circular(15.r),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.image,
-                  size: 40.r,
-                  color: AppColors.accentCyan.withValues(alpha: 0.7),
-                ),
-                SizedBox(width: 15.w),
-                Flexible(
-                  child: Text(
-                    _thumbnail?.name ?? context.tr('select_thumbnail'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15.sp,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.accentCyan,
-                    ),
+              SizedBox(width: 12.w),
+              Expanded(
+                child: Text(
+                  _thumbnail?.name ?? context.tr('select_thumbnail'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: picked ? AppColors.textLight : AppColors.accentCyan,
                   ),
                 ),
-              ],
-            ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textMuted,
+                size: 22.r,
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
+  OutlineInputBorder _border(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16.r),
+        borderSide: BorderSide(color: color, width: width),
+      );
+
+  InputDecoration _fieldDecoration(String hint) => InputDecoration(
+    hintText: hint,
+    hintStyle: AppTextStyles.body.copyWith(color: AppColors.textMuted),
+    filled: true,
+    fillColor: KitColors.card,
+    contentPadding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 14.h),
+    border: _border(KitColors.line),
+    enabledBorder: _border(KitColors.line),
+    focusedBorder: _border(AppColors.accentCyan, 1.5),
+    errorBorder: _border(KitTone.crit.solid.withValues(alpha: 0.7)),
+    focusedErrorBorder: _border(KitTone.crit.solid, 1.5),
+    errorStyle: AppTextStyles.caption.copyWith(
+      fontSize: 12.sp,
+      color: KitTone.crit.color,
+    ),
+  );
+
   Widget _buildTitleField() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('tutorial_title_label')),
         TextFormField(
           controller: _titleController,
-          style: const TextStyle(color: AppColors.textLight),
-          decoration: InputDecoration(
-            hintText: context.tr('tutorial_title_hint'),
-            hintStyle: TextStyle(
-              color: AppColors.textLight.withValues(alpha: 0.5),
-            ),
-            filled: true,
-            fillColor: AppColors.white.withValues(alpha: 0.05),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15.r),
-              borderSide: BorderSide(
-                color: AppColors.accentCyan.withValues(alpha: 0.3),
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15.r),
-              borderSide: BorderSide(
-                color: AppColors.accentCyan.withValues(alpha: 0.3),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15.r),
-              borderSide: const BorderSide(
-                color: AppColors.accentCyan,
-                width: 2,
-              ),
-            ),
-          ),
+          style: AppTextStyles.body,
+          cursorColor: AppColors.accentCyan,
+          textInputAction: TextInputAction.next,
+          decoration: _fieldDecoration(context.tr('tutorial_title_hint')),
           validator: (value) {
             if (value == null || value.isEmpty) {
               return context.tr('tutorial_title_required');
@@ -348,40 +316,16 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
 
   Widget _buildDescriptionField() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('description_label')),
         TextFormField(
           controller: _descriptionController,
-          style: const TextStyle(color: AppColors.textLight),
+          style: AppTextStyles.body,
+          cursorColor: AppColors.accentCyan,
           maxLines: 5,
-          decoration: InputDecoration(
-            hintText: context.tr('tutorial_desc_hint'),
-            hintStyle: TextStyle(
-              color: AppColors.textLight.withValues(alpha: 0.5),
-            ),
-            filled: true,
-            fillColor: AppColors.white.withValues(alpha: 0.05),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15.r),
-              borderSide: BorderSide(
-                color: AppColors.accentCyan.withValues(alpha: 0.3),
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15.r),
-              borderSide: BorderSide(
-                color: AppColors.accentCyan.withValues(alpha: 0.3),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15.r),
-              borderSide: const BorderSide(
-                color: AppColors.accentCyan,
-                width: 2,
-              ),
-            ),
-          ),
+          minLines: 4,
+          decoration: _fieldDecoration(context.tr('tutorial_desc_hint')),
           validator: (value) {
             if (value == null || value.isEmpty) {
               return context.tr('tutorial_desc_required');
@@ -393,52 +337,69 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
     );
   }
 
+  /// Selectable pill: soft cyan with a cyan outline when selected, neutral
+  /// grey otherwise (the presentation's filter chips).
+  Widget _choice({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    bool expand = false,
+    TextDirection? textDirection,
+  }) {
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textDirection: textDirection,
+      style: AppTextStyles.label.copyWith(
+        fontWeight: FontWeight.w600,
+        color: selected ? AppColors.accentCyan : AppColors.textLight,
+      ),
+    );
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? KitTone.cyan.soft : KitTone.neutral.soft,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected
+                ? AppColors.accentCyan.withValues(alpha: 0.45)
+                : KitColors.line,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: 40.r),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14.w),
+              child: expand
+                  ? Center(child: text)
+                  : Center(widthFactor: 1, child: text),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildCodeSelector() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionTitle(context.tr('related_code')),
         Wrap(
-          spacing: 10,
-          runSpacing: 10,
+          spacing: 8.w,
+          runSpacing: 8.h,
           children: codes.map((code) {
-            final isSelected = selectedCode == code;
-            return GestureDetector(
-              onTap: () {
-                setState(() {
-                  selectedCode = code;
-                });
-              },
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
-                decoration: BoxDecoration(
-                  gradient: isSelected
-                      ? const LinearGradient(
-                          colors: [
-                            AppColors.accentCyan,
-                            AppColors.accentOrange,
-                          ],
-                        )
-                      : null,
-                  color: isSelected
-                      ? null
-                      : AppColors.white.withValues(alpha: 0.05),
-                  border: Border.all(
-                    color: isSelected
-                        ? AppColors.transparent
-                        : AppColors.accentCyan.withValues(alpha: 0.3),
-                  ),
-                  borderRadius: BorderRadius.circular(20.r),
-                ),
-                child: Text(
-                  code == 'Other' ? context.tr('code_other') : code,
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    fontWeight: FontWeight.w700,
-                    color: isSelected ? AppColors.white : AppColors.accentCyan,
-                  ),
-                ),
-              ),
+            final other = code == 'Other';
+            return _choice(
+              label: other ? context.tr('code_other') : code,
+              textDirection: other ? null : TextDirection.ltr,
+              selected: selectedCode == code,
+              onTap: () => setState(() => selectedCode = code),
             );
           }).toList(),
         ),
@@ -448,57 +409,23 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
 
   Widget _buildDifficultySelector() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('difficulty_level')),
         Row(
-          children: difficulties.map((difficulty) {
-            final isSelected = selectedDifficulty == difficulty;
-            return Expanded(
-              child: GestureDetector(
-                onTap: () {
-                  setState(() {
-                    selectedDifficulty = difficulty;
-                  });
-                },
-                child: Container(
-                  margin: EdgeInsetsDirectional.only(end: 10.w),
-                  padding: EdgeInsets.symmetric(vertical: 12.h),
-                  decoration: BoxDecoration(
-                    gradient: isSelected
-                        ? const LinearGradient(
-                            colors: [
-                              AppColors.accentCyan,
-                              AppColors.accentOrange,
-                            ],
-                          )
-                        : null,
-                    color: isSelected
-                        ? null
-                        : AppColors.white.withValues(alpha: 0.05),
-                    border: Border.all(
-                      color: isSelected
-                          ? AppColors.transparent
-                          : AppColors.accentCyan.withValues(alpha: 0.3),
-                    ),
-                    borderRadius: BorderRadius.circular(12.r),
-                  ),
-                  child: Center(
-                    child: Text(
-                      context.tr('difficulty_${difficulty.toLowerCase()}'),
-                      style: TextStyle(
-                        fontSize: 13.sp,
-                        fontWeight: FontWeight.w600,
-                        color: isSelected
-                            ? AppColors.white
-                            : AppColors.textLight,
-                      ),
-                    ),
-                  ),
+          children: [
+            for (final (i, difficulty) in difficulties.indexed) ...[
+              if (i > 0) SizedBox(width: 8.w),
+              Expanded(
+                child: _choice(
+                  label: context.tr('difficulty_${difficulty.toLowerCase()}'),
+                  selected: selectedDifficulty == difficulty,
+                  expand: true,
+                  onTap: () => setState(() => selectedDifficulty = difficulty),
                 ),
               ),
-            );
-          }).toList(),
+            ],
+          ],
         ),
       ],
     );
@@ -506,53 +433,45 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
 
   Widget _buildCostSelector() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('estimated_cost')),
         ...costRanges.map((cost) {
           final isSelected = selectedCost == cost;
-          return GestureDetector(
-            onTap: () {
-              setState(() {
-                selectedCost = cost;
-              });
-            },
-            child: Container(
-              margin: EdgeInsets.only(bottom: 10.h),
-              padding: EdgeInsets.all(15.r),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? AppColors.accentCyan.withValues(alpha: 0.1)
-                    : AppColors.white.withValues(alpha: 0.05),
-                border: Border.all(
-                  color: isSelected
-                      ? AppColors.accentCyan
-                      : AppColors.white.withValues(alpha: 0.1),
-                ),
-                borderRadius: BorderRadius.circular(12.r),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isSelected
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_unchecked,
-                    color: isSelected
-                        ? AppColors.accentCyan
-                        : AppColors.white.withValues(alpha: 0.5),
-                  ),
-                  SizedBox(width: 15.w),
-                  Text(
-                    _costLabel(cost),
-                    style: TextStyle(
-                      fontSize: 15.sp,
-                      fontWeight: FontWeight.w600,
+          return Padding(
+            padding: EdgeInsets.only(bottom: 8.h),
+            child: Semantics(
+              selected: isSelected,
+              inMutuallyExclusiveGroup: true,
+              child: KitCard(
+                onTap: () => setState(() => selectedCost = cost),
+                accent: isSelected ? AppColors.accentCyan : null,
+                padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 13.h),
+                child: Row(
+                  children: [
+                    Icon(
+                      isSelected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 22.r,
                       color: isSelected
                           ? AppColors.accentCyan
-                          : AppColors.textLight,
+                          : AppColors.textMuted,
                     ),
-                  ),
-                ],
+                    SizedBox(width: 12.w),
+                    Expanded(
+                      child: Text(
+                        _costLabel(cost),
+                        style: AppTextStyles.body.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: isSelected
+                              ? AppColors.accentCyan
+                              : AppColors.textLight,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -563,28 +482,28 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
 
   Widget _buildToolsSection() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSectionTitle(context.tr('tools_parts_optional')),
-        Container(
-          padding: EdgeInsets.all(15.r),
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.05),
-            border: Border.all(
-              color: AppColors.accentCyan.withValues(alpha: 0.3),
+        KitCard(
+          // No tools editor yet: say so instead of a dead row.
+          onTap: () => ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(content: Text(context.tr('tools_list_unavailable'))),
             ),
-            borderRadius: BorderRadius.circular(15.r),
-          ),
+          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
           child: Row(
             children: [
-              const Icon(Icons.add_circle_outline, color: AppColors.accentCyan),
-              SizedBox(width: 15.w),
-              Text(
-                context.tr('add_tools_list'),
-                style: TextStyle(
-                  fontSize: 15.sp,
-                  color: AppColors.accentCyan,
-                  fontWeight: FontWeight.w600,
+              const KitIconBadge(Icons.add_rounded, size: 36),
+              SizedBox(width: 12.w),
+              Expanded(
+                child: Text(
+                  context.tr('add_tools_list'),
+                  style: AppTextStyles.body.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.accentCyan,
+                  ),
                 ),
               ),
             ],
@@ -595,45 +514,12 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
   }
 
   Widget _buildUploadButton() {
-    return Container(
-      width: double.infinity,
-      height: 56.h,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.accentCyan, AppColors.accentOrange],
-        ),
-        borderRadius: BorderRadius.circular(15.r),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.accentCyan.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ElevatedButton(
-        onPressed: _handleUpload,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.transparent,
-          shadowColor: AppColors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-        ),
-        child: Text(
-          context.tr('publish_tutorial'),
-          style: TextStyle(
-            fontSize: 16.sp,
-            fontWeight: FontWeight.w700,
-            letterSpacing: _isArabic ? 0 : 2,
-            color: AppColors.white,
-          ),
-        ),
-      ),
+    return KitButton(
+      label: context.tr('publish_tutorial'),
+      icon: Icons.file_upload_outlined,
+      onPressed: _handleUpload,
     );
   }
-
-  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
 
   String _costLabel(String cost) {
     switch (costRanges.indexOf(cost)) {
@@ -652,13 +538,12 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
 
   Widget _buildSectionTitle(String title) {
     return Padding(
-      padding: EdgeInsets.only(bottom: 12.h),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 16.sp,
-          fontWeight: FontWeight.w700,
-          color: AppColors.textLight,
+      padding: EdgeInsets.only(bottom: 8.h),
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w700),
         ),
       ),
     );
@@ -673,28 +558,26 @@ class _UploadVideoScreenState extends State<UploadVideoScreen> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppColors.surfaceDark,
+        backgroundColor: KitColors.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20.r),
+          side: const BorderSide(color: KitColors.line),
         ),
+        icon: const KitIconBadge(Icons.schedule_rounded, tone: KitTone.warn),
         title: Text(
           context.tr('tutorial_upload_unavailable_title'),
-          style: const TextStyle(color: AppColors.textLight),
+          style: AppTextStyles.title,
         ),
         content: Text(
           context.tr('tutorial_upload_unavailable'),
-          style: const TextStyle(color: AppColors.textLight),
+          textAlign: TextAlign.center,
+          style: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
         ),
         actions: [
-          ElevatedButton(
+          KitButton(
+            label: context.tr('ok'),
+            compact: true,
             onPressed: () => Navigator.pop(context),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentCyan,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10.r),
-              ),
-            ),
-            child: Text(context.tr('ok')),
           ),
         ],
       ),

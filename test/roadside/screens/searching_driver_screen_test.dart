@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mycar/core/network/api_exception.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/roadside/data/models/service_request.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_bloc.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_event.dart';
@@ -45,9 +46,9 @@ void main() {
         bloc: bloc, screen: const SearchingDriverScreen(), locale: locale);
   }
 
-  final cancel = find.byType(TextButton);
-  TextButton cancelButton(WidgetTester tester) =>
-      tester.widget<TextButton>(cancel);
+  final cancel = find.byType(KitButton);
+  KitButton cancelButton(WidgetTester tester) =>
+      tester.widget<KitButton>(cancel);
 
   group('layout', () {
     testWidgets('English: radar, copy and stats fit a phone', (tester) async {
@@ -61,7 +62,7 @@ void main() {
       expect(find.text('Avg. Arrival'), findsOneWidget);
     });
 
-    testWidgets('Arabic: translated and mirrored (cancel on the left)',
+    testWidgets('Arabic: translated; cancel sits below the search card',
         (tester) async {
       await pumpSearching(tester, locale: kAr);
 
@@ -72,7 +73,9 @@ void main() {
       expect(find.text('متوسط وقت الوصول'), findsOneWidget);
       final cancelText = find.text('إلغاء');
       expect(cancelText, findsOneWidget);
-      expect(tester.getCenter(cancelText).dx, lessThan(kPhoneSize.width / 2));
+      // Presentation design: full-width raised "إلغاء" under the sheet card.
+      expect(tester.getCenter(cancelText).dy,
+          greaterThan(tester.getCenter(title).dy));
     });
   });
 

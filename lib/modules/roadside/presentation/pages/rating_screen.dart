@@ -4,10 +4,12 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
-import '../../data/models/service_type.dart';
+import '../../../../core/theme/app_text_styles.dart';
+import '../../../../core/ui_kit/ui_kit.dart';
 import '../bloc/roadside_bloc.dart';
 import '../bloc/roadside_event.dart';
 import '../bloc/roadside_state.dart';
+import '../widgets/roadside_ui.dart';
 import 'roadside_error_snackbar.dart';
 
 class RatingScreen extends StatefulWidget {
@@ -47,9 +49,12 @@ class _RatingScreenState extends State<RatingScreen>
     // The listener resets and leaves once the rating is saved (phase done),
     // so a failed rating keeps the user here with an error.
     setState(() => _submitting = true);
-    context
-        .read<RoadsideBloc>()
-        .add(SubmitRating(_stars == 0 ? 5 : _stars, _reviewCtrl.text.isEmpty ? null : _reviewCtrl.text));
+    context.read<RoadsideBloc>().add(
+      SubmitRating(
+        _stars == 0 ? 5 : _stars,
+        _reviewCtrl.text.isEmpty ? null : _reviewCtrl.text,
+      ),
+    );
   }
 
   @override
@@ -67,220 +72,245 @@ class _RatingScreenState extends State<RatingScreen>
       builder: (context, state) {
         final driver = state.activeRequest?.assignedDriver;
         final service = state.selectedService;
-        final color = service?.color ?? AppColors.accentOrange;
+        // What the driver collected: the same amount (and format) as the
+        // estimate total, the tracking cash chip and history.
         final price = state.activeRequest?.displayPrice ?? 0;
         final cashCollected = state.activeRequest?.cashCollected ?? false;
+        final serviceName = service?.localizedLabel(context);
 
         return Scaffold(
-          backgroundColor: AppColors.backgroundDark,
-          body: SafeArea(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(24.w, 24.h, 24.w, 32.h),
+          backgroundColor: KitColors.screen,
+          body: KitBackground(
+            navy: true,
+            child: SafeArea(
               child: Column(
                 children: [
-                  // Success check
-                  ScaleTransition(
-                    scale: _checkScale,
-                    child: Container(
-                      width: 96.r,
-                      height: 96.r,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppColors.success.withValues(alpha: 0.15),
-                        border: Border.all(
-                            color: AppColors.success.withValues(alpha: 0.5),
-                            width: 2),
-                      ),
-                      child: Icon(Icons.check_rounded,
-                          color: AppColors.success, size: 48.r),
-                    ),
-                  ),
-                  SizedBox(height: 20.h),
-                  Text(
-                    'Service Completed!',
-                    style: TextStyle(
-                        color: AppColors.white,
-                        fontSize: 22.sp,
-                        fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(height: 8.h),
-                  Text(
-                    'Your ${service?.label ?? 'roadside'} service\nhas been successfully completed.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        color: AppColors.textLight.withValues(alpha: 0.6),
-                        fontSize: 13.sp),
-                  ),
-
-                  SizedBox(height: 24.h),
-
-                  // Receipt card
-                  Container(
-                    padding: EdgeInsets.all(16.r),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceDarkElevated,
-                      borderRadius: BorderRadius.circular(16.r),
-                      border: Border.all(
-                          color: AppColors.success.withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      children: [
-                        _ReceiptRow(label: 'Service', value: service?.label ?? '—'),
-                        SizedBox(height: 8.h),
-                        _ReceiptRow(
-                            label: 'Amount',
-                            value: '\$${price.toStringAsFixed(2)}',
-                            valueColor: color),
-                        SizedBox(height: 8.h),
-                        _ReceiptRow(label: 'Payment', value: 'Cash'),
-                        SizedBox(height: 8.h),
-                        _ReceiptRow(
-                            label: 'Status',
-                            value: cashCollected ? '✓ Paid' : 'Pending',
-                            valueColor: cashCollected ? AppColors.success : AppColors.textLight),
-                      ],
-                    ),
-                  ),
-
-                  SizedBox(height: 24.h),
-
-                  // Driver rating
-                  if (driver != null) ...[
-                    Container(
-                      padding: EdgeInsets.all(16.r),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceDarkElevated,
-                        borderRadius: BorderRadius.circular(16.r),
-                      ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(16.w, 24.h, 16.w, 16.h),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 24.r,
-                                backgroundColor: color.withValues(alpha: 0.2),
-                                child: Text(driver.avatarInitials,
-                                    style: TextStyle(
-                                        color: color,
-                                        fontSize: 14.sp,
-                                        fontWeight: FontWeight.bold)),
-                              ),
-                              SizedBox(width: 12.w),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(driver.name,
-                                        style: TextStyle(
-                                            color: AppColors.white,
-                                            fontSize: 14.sp,
-                                            fontWeight: FontWeight.w600)),
-                                    Text(driver.vehicleType,
-                                        style: TextStyle(
-                                            color: AppColors.textLight
-                                                .withValues(alpha: 0.5),
-                                            fontSize: 12.sp)),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: 16.h),
-                          Text(context.tr('how_was_experience'),
-                              style: TextStyle(
-                                  color: AppColors.textLight, fontSize: 13.sp)),
-                          SizedBox(height: 12.h),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: List.generate(5, (i) {
-                              final filled = i < _stars;
-                              return GestureDetector(
-                                onTap: () => setState(() => _stars = i + 1),
-                                child: Padding(
-                                  padding:
-                                      EdgeInsets.symmetric(horizontal: 4.w),
-                                  child: Icon(
-                                    filled
-                                        ? Icons.star_rounded
-                                        : Icons.star_outline_rounded,
-                                    color: filled
-                                        ? const Color(0xFFFFD700)
-                                        : AppColors.outline,
-                                    size: 40.r,
+                          // Success check
+                          Center(
+                            child: ScaleTransition(
+                              scale: _checkScale,
+                              child: Container(
+                                width: 88.r,
+                                height: 88.r,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: KitTone.ok.soft,
+                                  border: Border.all(
+                                    color: AppColors.statusOk.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                    width: 2,
                                   ),
                                 ),
-                              );
-                            }),
-                          ),
-                          if (_stars > 0) ...[
-                            SizedBox(height: 8.h),
-                            Text(
-                              _stars == 5
-                                  ? 'Excellent!'
-                                  : _stars == 4
-                                      ? 'Great!'
-                                      : _stars == 3
-                                          ? 'Good'
-                                          : _stars == 2
-                                              ? 'Fair'
-                                              : 'Poor',
-                              style: TextStyle(
-                                  color: const Color(0xFFFFD700),
-                                  fontSize: 13.sp,
-                                  fontWeight: FontWeight.w600),
-                            ),
-                          ],
-                          SizedBox(height: 16.h),
-                          TextField(
-                            controller: _reviewCtrl,
-                            maxLines: 2,
-                            style: TextStyle(
-                                color: AppColors.white, fontSize: 13.sp),
-                            decoration: InputDecoration(
-                              hintText: 'Leave a review (optional)...',
-                              hintStyle: TextStyle(
-                                  color: AppColors.textLight
-                                      .withValues(alpha: 0.4),
-                                  fontSize: 13.sp),
-                              filled: true,
-                              fillColor:
-                                  AppColors.backgroundDark.withValues(alpha: 0.5),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12.r),
-                                borderSide: BorderSide.none,
+                                child: Icon(
+                                  Icons.check_rounded,
+                                  color: AppColors.statusOk,
+                                  size: 44.r,
+                                ),
                               ),
                             ),
                           ),
+                          SizedBox(height: 16.h),
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              context.tr('rs_service_completed'),
+                              textAlign: TextAlign.center,
+                              style: AppTextStyles.headline.copyWith(
+                                fontSize: 22.sp,
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: 6.h),
+                          Text(
+                            serviceName == null
+                                ? context.tr('rs_completed_body_generic')
+                                : trArgs(context, 'rs_completed_body', {
+                                    'service': serviceName,
+                                  }),
+                            textAlign: TextAlign.center,
+                            style: AppTextStyles.label.copyWith(
+                              fontWeight: FontWeight.w400,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          SizedBox(height: 20.h),
+
+                          // Receipt card
+                          KitCard(
+                            child: Column(
+                              children: [
+                                _ReceiptRow(
+                                  label: context.tr('rs_receipt_service'),
+                                  value: Text(
+                                    serviceName ?? '—',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: _valueStyle(),
+                                  ),
+                                ),
+                                SizedBox(height: 10.h),
+                                _ReceiptRow(
+                                  label: context.tr('rs_receipt_amount'),
+                                  value: Text(
+                                    roadsideMoney(price),
+                                    textDirection: TextDirection.ltr,
+                                    style: AppTextStyles.headline.copyWith(
+                                      fontSize: 18.sp,
+                                      color: AppColors.accentOrange,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(height: 10.h),
+                                _ReceiptRow(
+                                  label: context.tr('rs_receipt_payment'),
+                                  value: Text(
+                                    context.tr('rs_cash'),
+                                    style: _valueStyle(),
+                                  ),
+                                ),
+                                SizedBox(height: 10.h),
+                                _ReceiptRow(
+                                  label: context.tr('rs_receipt_status'),
+                                  value: cashCollected
+                                      ? KitChip(
+                                          context.tr('rs_paid'),
+                                          tone: KitTone.ok,
+                                          icon: Icons.check_rounded,
+                                        )
+                                      : KitChip(
+                                          context.tr('rs_pending'),
+                                          tone: KitTone.warn,
+                                          icon: Icons.schedule_rounded,
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          SizedBox(height: 12.h),
+
+                          // Driver rating
+                          if (driver != null)
+                            KitCard(
+                              child: Column(
+                                children: [
+                                  Row(
+                                    children: [
+                                      RoadsideAvatar(
+                                        driver.avatarInitials,
+                                        size: 46,
+                                      ),
+                                      SizedBox(width: 12.w),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              driver.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: _valueStyle().copyWith(
+                                                fontSize: 15.sp,
+                                              ),
+                                            ),
+                                            Text(
+                                              driver.vehicleType,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: AppTextStyles.caption
+                                                  .copyWith(fontSize: 12.sp),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  SizedBox(height: 16.h),
+                                  Text(
+                                    context.tr('how_was_experience'),
+                                    textAlign: TextAlign.center,
+                                    style: AppTextStyles.label.copyWith(
+                                      fontSize: 14.sp,
+                                    ),
+                                  ),
+                                  SizedBox(height: 6.h),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: List.generate(
+                                      5,
+                                      (i) => _StarButton(
+                                        filled: i < _stars,
+                                        label: trArgs(context, 'rs_star_n', {
+                                          'n': i + 1,
+                                        }),
+                                        onTap: () =>
+                                            setState(() => _stars = i + 1),
+                                      ),
+                                    ),
+                                  ),
+                                  if (_stars > 0) ...[
+                                    SizedBox(height: 2.h),
+                                    Text(
+                                      context.tr('rs_stars_$_stars'),
+                                      style: AppTextStyles.label.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.statusWarning,
+                                      ),
+                                    ),
+                                  ],
+                                  SizedBox(height: 12.h),
+                                  TextField(
+                                    controller: _reviewCtrl,
+                                    maxLines: 2,
+                                    cursorColor: AppColors.accentOrange,
+                                    style: AppTextStyles.label.copyWith(
+                                      fontSize: 14.sp,
+                                    ),
+                                    decoration: InputDecoration(
+                                      hintText: context.tr('rs_review_hint'),
+                                      hintStyle: AppTextStyles.label.copyWith(
+                                        fontWeight: FontWeight.w400,
+                                        color: AppColors.textMuted,
+                                      ),
+                                      filled: true,
+                                      fillColor: KitColors.screen.withValues(
+                                        alpha: 0.6,
+                                      ),
+                                      enabledBorder: _fieldBorder(
+                                        KitColors.line,
+                                      ),
+                                      focusedBorder: _fieldBorder(
+                                        AppColors.accentOrange.withValues(
+                                          alpha: 0.6,
+                                        ),
+                                      ),
+                                      border: _fieldBorder(KitColors.line),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                    SizedBox(height: 24.h),
-                  ],
-
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: _submitting ? null : _submit,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accentOrange,
-                        foregroundColor: AppColors.white,
-                        padding: EdgeInsets.symmetric(vertical: 16.h),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14.r)),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 16.h),
+                    child: KitButton(
+                      label: context.tr(
+                        _stars > 0 ? 'rs_submit_rating' : 'rs_skip_done',
                       ),
-                      child: _submitting
-                          ? SizedBox(
-                              width: 18.r,
-                              height: 18.r,
-                              child: const CircularProgressIndicator(
-                                  strokeWidth: 2, color: AppColors.white),
-                            )
-                          : Text(
-                              _stars > 0 ? 'Submit Rating' : 'Skip & Done',
-                              style: TextStyle(
-                                  fontSize: 15.sp,
-                                  fontWeight: FontWeight.bold),
-                            ),
+                      variant: KitButtonVariant.orange,
+                      isLoading: _submitting,
+                      onPressed: _submitting ? null : _submit,
                     ),
                   ),
                 ],
@@ -291,29 +321,77 @@ class _RatingScreenState extends State<RatingScreen>
       },
     );
   }
+
+  TextStyle _valueStyle() =>
+      AppTextStyles.label.copyWith(fontWeight: FontWeight.w600);
+
+  OutlineInputBorder _fieldBorder(Color c) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14.r),
+    borderSide: BorderSide(color: c),
+  );
+}
+
+/// One rating star with a 46px touch target.
+class _StarButton extends StatelessWidget {
+  const _StarButton({
+    required this.filled,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool filled;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: filled,
+      label: label,
+      excludeSemantics: true,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 24.r,
+        child: SizedBox.square(
+          dimension: 46.r,
+          child: Icon(
+            filled ? Icons.star_rounded : Icons.star_outline_rounded,
+            color: filled ? AppColors.statusWarning : AppColors.textMuted,
+            size: 36.r,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ReceiptRow extends StatelessWidget {
   final String label;
-  final String value;
-  final Color? valueColor;
+  final Widget value;
 
-  const _ReceiptRow({required this.label, required this.value, this.valueColor});
+  const _ReceiptRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label,
-            style: TextStyle(
-                color: AppColors.textLight.withValues(alpha: 0.6),
-                fontSize: 13.sp)),
-        Text(value,
-            style: TextStyle(
-                color: valueColor ?? AppColors.white,
-                fontSize: 13.sp,
-                fontWeight: FontWeight.w600)),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.label.copyWith(
+              fontWeight: FontWeight.w400,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ),
+        SizedBox(width: 12.w),
+        Flexible(
+          flex: 2,
+          child: Align(alignment: AlignmentDirectional.centerEnd, child: value),
+        ),
       ],
     );
   }

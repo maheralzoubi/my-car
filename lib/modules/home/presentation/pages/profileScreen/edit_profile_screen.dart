@@ -5,6 +5,10 @@ import 'package:image_picker/image_picker.dart';
 import '../../../../../core/app_services.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
+import '../settingsScreen/settings_screen.dart'
+    show SettingsChevron, SettingsSection, SettingsTile;
 import 'profile_avatar.dart';
 
 /// Screen for editing user profile: name, email, phone, location, avatar, password.
@@ -21,8 +25,6 @@ class EditProfileScreen extends StatefulWidget {
 }
 
 class _EditProfileScreenState extends State<EditProfileScreen> {
-  static const Color _errorRed = Color(0xFFFF1744);
-
   /// Minimum time the save spinner shows, so the press registers visibly
   /// even though the local write is near-instant.
   static const Duration _minSaveFeedback = Duration(milliseconds: 600);
@@ -53,43 +55,41 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              AppColors.backgroundDark,
-              AppColors.backgroundDarkBlue,
-            ],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
         child: SafeArea(
           child: Column(
             children: [
               _buildHeader(),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.all(20.r),
+                  padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 28.h),
                   child: Form(
                     key: _formKey,
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _buildAvatarSection(),
-                        SizedBox(height: 30.h),
-                        _buildNameField(),
-                        SizedBox(height: 20.h),
-                        _buildEmailField(),
-                        SizedBox(height: 20.h),
-                        _buildPhoneField(),
-                        SizedBox(height: 20.h),
-                        _buildLocationField(),
-                        SizedBox(height: 30.h),
+                        SizedBox(height: 24.h),
+                        KitCard(
+                          padding: EdgeInsets.fromLTRB(14.w, 16.h, 14.w, 18.h),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildNameField(),
+                              SizedBox(height: 16.h),
+                              _buildEmailField(),
+                              SizedBox(height: 16.h),
+                              _buildPhoneField(),
+                              SizedBox(height: 16.h),
+                              _buildLocationField(),
+                            ],
+                          ),
+                        ),
+                        SizedBox(height: 24.h),
                         _buildPasswordSection(),
-                        SizedBox(height: 30.h),
+                        SizedBox(height: 28.h),
                         _buildSaveButton(),
-                        SizedBox(height: 20.h),
                       ],
                     ),
                   ),
@@ -104,70 +104,58 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Widget _buildHeader() {
     return Padding(
-      padding: EdgeInsets.all(20.r),
+      padding: EdgeInsetsDirectional.fromSTEB(6.w, 8.h, 16.w, 10.h),
       child: Row(
         children: [
           IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
             icon: Icon(Icons.close, color: AppColors.accentCyan, size: 24.r),
             onPressed: () => Navigator.pop(context),
           ),
-          Text(
-            context.tr('edit_profile'),
-            style: TextStyle(
-              fontSize: 24.sp,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textLight,
-            ),
-          ),
+          SizedBox(width: 2.w),
+          Expanded(child: KitHeader(context.tr('edit_profile'))),
         ],
       ),
     );
   }
 
   Widget _buildAvatarSection() {
+    final badge = 40.r;
     return Center(
       child: Stack(
         children: [
-          Container(
-            width: 120.w,
-            height: 120.h,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppColors.accentCyan, AppColors.accentOrange],
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.accentCyan.withValues(alpha: 0.4),
-                  blurRadius: 20,
-                  spreadRadius: 5,
-                ),
-              ],
-            ),
-            child: ProfileAvatarContent(fontSize: 42.sp),
+          Padding(
+            // Room for the camera button to sit on the ring.
+            padding: EdgeInsets.all(4.r),
+            child: ProfileAvatar(size: 108.r, fontSize: 38.sp),
           ),
           PositionedDirectional(
             bottom: 0,
             end: 0,
-            child: GestureDetector(
-              onTap: _showAvatarOptions,
-              child: Container(
-                width: 40.w,
-                height: 40.h,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [AppColors.accentCyan, AppColors.accentOrange],
+            child: Tooltip(
+              message: context.tr('change_profile_picture'),
+              child: Semantics(
+                button: true,
+                label: context.tr('change_profile_picture'),
+                excludeSemantics: true,
+                child: Material(
+                  color: AppColors.accentCyan,
+                  shape: const CircleBorder(
+                    side: BorderSide(color: KitColors.screen, width: 3),
                   ),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: AppColors.backgroundDark,
-                    width: 3,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: _showAvatarOptions,
+                    child: SizedBox(
+                      width: badge,
+                      height: badge,
+                      child: Icon(
+                        Icons.camera_alt,
+                        color: AppColors.onAccent,
+                        size: 19.r,
+                      ),
+                    ),
                   ),
-                ),
-                child: Icon(
-                  Icons.camera_alt,
-                  color: AppColors.white,
-                  size: 20.r,
                 ),
               ),
             ),
@@ -178,359 +166,210 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Widget _buildNameField() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildLabel(context.tr('full_name')),
-        TextFormField(
-          controller: _nameController,
-          style: const TextStyle(color: AppColors.textLight),
-          decoration: _buildInputDecoration(
-            hintText: context.tr('enter_full_name'),
-            prefixIcon: Icons.person_outline,
-          ),
-          validator: (value) {
-            if (value == null || value.isEmpty) {
-              return context.tr('please_enter_name');
-            }
-            return null;
-          },
+    return _LabeledField(
+      label: context.tr('full_name'),
+      child: TextFormField(
+        controller: _nameController,
+        style: _fieldStyle,
+        textInputAction: TextInputAction.next,
+        decoration: _buildInputDecoration(
+          hintText: context.tr('enter_full_name'),
+          prefixIcon: Icons.person_outline_rounded,
         ),
-      ],
+        validator: (value) {
+          if (value == null || value.isEmpty) {
+            return context.tr('please_enter_name');
+          }
+          return null;
+        },
+      ),
     );
   }
 
+  /// Emails and phone numbers are typed left-to-right also in Arabic (a
+  /// leading "+" stays in front), kept on the locale's side of the field.
+  TextAlign get _ltrAlign => Directionality.of(context) == TextDirection.rtl
+      ? TextAlign.right
+      : TextAlign.left;
+
   Widget _buildEmailField() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildLabel(context.tr('email_address')),
-        TextFormField(
-          controller: _emailController,
-          style: const TextStyle(color: AppColors.textLight),
-          keyboardType: TextInputType.emailAddress,
-          decoration: _buildInputDecoration(
-            hintText: context.tr('enter_email'),
-            prefixIcon: Icons.email_outlined,
-          ),
-          validator: (value) {
-            if (value == null || value.isEmpty) {
-              return context.tr('please_enter_email');
-            }
-            if (!value.contains('@')) {
-              return context.tr('invalid_email');
-            }
-            return null;
-          },
+    return _LabeledField(
+      label: context.tr('email_address'),
+      child: TextFormField(
+        controller: _emailController,
+        style: _fieldStyle,
+        keyboardType: TextInputType.emailAddress,
+        textInputAction: TextInputAction.next,
+        textDirection: TextDirection.ltr,
+        textAlign: _ltrAlign,
+        decoration: _buildInputDecoration(
+          hintText: context.tr('enter_email'),
+          prefixIcon: Icons.mail_outline_rounded,
         ),
-      ],
+        validator: (value) {
+          if (value == null || value.isEmpty) {
+            return context.tr('please_enter_email');
+          }
+          if (!value.contains('@')) {
+            return context.tr('invalid_email');
+          }
+          return null;
+        },
+      ),
     );
   }
 
   Widget _buildPhoneField() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildLabel(context.tr('phone')),
-        TextFormField(
-          controller: _phoneController,
-          style: const TextStyle(color: AppColors.textLight),
-          keyboardType: TextInputType.phone,
-          decoration: _buildInputDecoration(
-            hintText: context.tr('enter_phone'),
-            prefixIcon: Icons.phone_outlined,
-          ),
-          validator: (value) {
-            if (value == null || value.isEmpty) {
-              return context.tr('please_enter_phone');
-            }
-            return null;
-          },
+    return _LabeledField(
+      label: context.tr('phone'),
+      child: TextFormField(
+        controller: _phoneController,
+        style: _fieldStyle,
+        keyboardType: TextInputType.phone,
+        textInputAction: TextInputAction.next,
+        textDirection: TextDirection.ltr,
+        textAlign: _ltrAlign,
+        decoration: _buildInputDecoration(
+          hintText: context.tr('enter_phone'),
+          prefixIcon: Icons.phone_iphone_rounded,
         ),
-      ],
+        validator: (value) {
+          if (value == null || value.isEmpty) {
+            return context.tr('please_enter_phone');
+          }
+          return null;
+        },
+      ),
     );
   }
 
   Widget _buildLocationField() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildLabel(context.tr('location_label')),
-        TextFormField(
-          controller: _locationController,
-          style: const TextStyle(color: AppColors.textLight),
-          decoration: _buildInputDecoration(
-            hintText: context.tr('enter_location'),
-            prefixIcon: Icons.location_on_outlined,
-          ),
+    return _LabeledField(
+      label: context.tr('location_label'),
+      child: TextFormField(
+        controller: _locationController,
+        style: _fieldStyle,
+        textInputAction: TextInputAction.done,
+        decoration: _buildInputDecoration(
+          hintText: context.tr('enter_location'),
+          prefixIcon: Icons.location_on_outlined,
         ),
-      ],
+      ),
     );
   }
 
   Widget _buildPasswordSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsSection(
+      title: context.tr('security'),
       children: [
-        Row(
-          children: [
-            Container(
-              width: 4.w,
-              height: 20.h,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppColors.accentCyan, AppColors.accentOrange],
-                ),
-                borderRadius: BorderRadius.all(Radius.circular(10.r)),
-              ),
-            ),
-            SizedBox(width: 10.w),
-            Text(
-              context.tr('security'),
-              style: TextStyle(
-                fontSize: 18.sp,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textLight,
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: 15.h),
-        GestureDetector(
+        SettingsTile(
+          icon: Icons.lock_outline_rounded,
+          tone: KitTone.orange,
+          title: context.tr('change_password'),
+          subtitle: context.tr('update_your_password'),
+          trailing: const SettingsChevron(),
           onTap: _showChangePasswordDialog,
-          child: Container(
-            padding: EdgeInsets.all(18.r),
-            decoration: BoxDecoration(
-              color: AppColors.white.withValues(alpha: 0.05),
-              border: Border.all(
-                color: AppColors.white.withValues(alpha: 0.1),
-              ),
-              borderRadius: BorderRadius.circular(15.r),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 45.w,
-                  height: 45.h,
-                  decoration: BoxDecoration(
-                    color: AppColors.accentOrange.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(12.r),
-                  ),
-                  child: const Icon(
-                    Icons.lock_outline,
-                    color: AppColors.accentOrange,
-                  ),
-                ),
-                SizedBox(width: 15.w),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        context.tr('change_password'),
-                        style: TextStyle(
-                          fontSize: 16.sp,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textLight,
-                        ),
-                      ),
-                      SizedBox(height: 4.h),
-                      Text(
-                        context.tr('update_your_password'),
-                        style: TextStyle(
-                          fontSize: 13.sp,
-                          color: AppColors.accentCyan,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  Icons.arrow_forward_ios,
-                  color: AppColors.accentCyan,
-                  size: 16.r,
-                ),
-              ],
-            ),
-          ),
         ),
       ],
     );
   }
 
   Widget _buildSaveButton() {
-    return Container(
-      width: double.infinity,
-      height: 56.h,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.accentCyan, AppColors.accentOrange],
-        ),
-        borderRadius: BorderRadius.circular(15.r),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.accentCyan.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ElevatedButton(
-        onPressed: isSaving ? null : _handleSave,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.transparent,
-          shadowColor: AppColors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-        ),
-        child: isSaving
-            ? SizedBox(
-                width: 20.w,
-                height: 20.h,
-                child: const CircularProgressIndicator(
-                  color: AppColors.white,
-                  strokeWidth: 2,
-                ),
-              )
-            : Text(
-                context.tr('save_changes'),
-                style: TextStyle(
-                  fontSize: 16.sp,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing:
-                      Localizations.localeOf(context).languageCode == 'ar'
-                          ? 0
-                          : 2,
-                  color: AppColors.white,
-                ),
-              ),
-      ),
+    return KitButton(
+      label: context.tr('save_changes'),
+      icon: Icons.check_rounded,
+      isLoading: isSaving,
+      onPressed: isSaving ? null : _handleSave,
     );
   }
 
-  Widget _buildLabel(String label) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: 10.h),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 14.sp,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textLight,
-        ),
-      ),
-    );
-  }
+  TextStyle get _fieldStyle => AppTextStyles.body.copyWith(height: 1.3);
 
   InputDecoration _buildInputDecoration({
     required String hintText,
     required IconData prefixIcon,
-  }) {
-    return InputDecoration(
-      hintText: hintText,
-      hintStyle: TextStyle(
-        color: AppColors.textLight.withValues(alpha: 0.5),
-      ),
-      prefixIcon: Icon(prefixIcon, color: AppColors.accentCyan),
-      filled: true,
-      fillColor: AppColors.white.withValues(alpha: 0.05),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15.r),
-        borderSide: BorderSide(
-          color: AppColors.accentCyan.withValues(alpha: 0.3),
-        ),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15.r),
-        borderSide: BorderSide(
-          color: AppColors.accentCyan.withValues(alpha: 0.3),
-        ),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15.r),
-        borderSide: const BorderSide(
-          color: AppColors.accentCyan,
-          width: 2,
-        ),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15.r),
-        borderSide: const BorderSide(color: _errorRed),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15.r),
-        borderSide: const BorderSide(color: _errorRed, width: 2),
-      ),
-    );
-  }
+  }) => _kitInputDecoration(hintText: hintText, prefixIcon: prefixIcon);
 
   void _showAvatarOptions() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppColors.surfaceDark,
+      backgroundColor: KitColors.card,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(25.r)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+        side: const BorderSide(color: KitColors.line),
       ),
-      builder: (context) => Container(
-        padding: EdgeInsets.all(20.r),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40.w,
-              height: 4.h,
-              decoration: BoxDecoration(
-                color: AppColors.white.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(10.r),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12.w, 12.h, 12.w, 12.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40.w,
+                height: 4.h,
+                decoration: BoxDecoration(
+                  color: KitColors.raised,
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
               ),
-            ),
-            SizedBox(height: 20.h),
-            Text(
-              context.tr('change_profile_picture'),
-              style: TextStyle(
-                fontSize: 20.sp,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textLight,
+              SizedBox(height: 16.h),
+              Text(
+                context.tr('change_profile_picture'),
+                style: AppTextStyles.title,
               ),
-            ),
-            SizedBox(height: 20.h),
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: AppColors.accentCyan),
-              title: Text(
+              SizedBox(height: 12.h),
+              _sheetOption(
+                Icons.photo_camera_outlined,
                 context.tr('take_photo'),
-                style: const TextStyle(color: AppColors.textLight),
+                KitTone.cyan,
+                () {
+                  Navigator.pop(context);
+                  _pickAvatar(ImageSource.camera);
+                },
               ),
-              onTap: () {
-                Navigator.pop(context);
-                _pickAvatar(ImageSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library, color: AppColors.accentCyan),
-              title: Text(
+              _sheetOption(
+                Icons.photo_library_outlined,
                 context.tr('choose_from_gallery'),
-                style: const TextStyle(color: AppColors.textLight),
+                KitTone.cyan,
+                () {
+                  Navigator.pop(context);
+                  _pickAvatar(ImageSource.gallery);
+                },
               ),
-              onTap: () {
-                Navigator.pop(context);
-                _pickAvatar(ImageSource.gallery);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete, color: _errorRed),
-              title: Text(
+              _sheetOption(
+                Icons.delete_outline_rounded,
                 context.tr('remove_photo'),
-                style: const TextStyle(color: _errorRed),
+                KitTone.crit,
+                () {
+                  Navigator.pop(context);
+                  AppServices.instance.profilePhoto.clear();
+                },
               ),
-              onTap: () {
-                Navigator.pop(context);
-                AppServices.instance.profilePhoto.clear();
-              },
-            ),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _sheetOption(
+    IconData icon,
+    String label,
+    KitTone tone,
+    VoidCallback onTap,
+  ) {
+    return ListTile(
+      minTileHeight: 56,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+      leading: KitIconBadge(icon, tone: tone, size: 38),
+      title: Text(
+        label,
+        style: AppTextStyles.body.copyWith(
+          fontWeight: FontWeight.w600,
+          color: tone == KitTone.crit ? tone.color : AppColors.textLight,
+        ),
+      ),
+      onTap: onTap,
     );
   }
 
@@ -600,50 +439,125 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppColors.surfaceDark,
+        backgroundColor: KitColors.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20.r),
+          side: const BorderSide(color: KitColors.line),
         ),
-        title: Text(
-          context.tr('success'),
-          style: const TextStyle(color: AppColors.textLight),
+        icon: const KitIconBadge(
+          Icons.check_circle_outline_rounded,
+          tone: KitTone.ok,
+          size: 48,
         ),
+        title: Text(context.tr('success'), style: AppTextStyles.title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              context.tr('profile_updated'),
-              style: const TextStyle(color: AppColors.textLight),
-            ),
+            Text(context.tr('profile_updated'), style: AppTextStyles.body),
             SizedBox(height: 10.h),
-            Text(
-              context.tr('profile_saved_on_device'),
-              style: TextStyle(
-                fontSize: 13.sp,
-                color: AppColors.textLight.withValues(alpha: 0.7),
-              ),
+            // Honest about where the edit went: this device only.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: 1.h),
+                  child: Icon(
+                    Icons.phone_android_rounded,
+                    size: 16.r,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                SizedBox(width: 6.w),
+                Expanded(
+                  child: Text(
+                    context.tr('profile_saved_on_device'),
+                    style: AppTextStyles.label.copyWith(
+                      fontWeight: FontWeight.w400,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
+        actionsPadding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
         actions: [
-          ElevatedButton(
+          KitButton(
+            label: context.tr('done'),
+            compact: true,
+            expand: false,
             onPressed: () {
               Navigator.pop(context);
               Navigator.pop(this.context);
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentCyan,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10.r),
-              ),
-            ),
-            child: Text(context.tr('done')),
           ),
         ],
       ),
     );
   }
+}
+
+/// Bold caption above a form field.
+class _LabeledField extends StatelessWidget {
+  const _LabeledField({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsetsDirectional.only(start: 4.w, bottom: 8.h),
+          child: Text(
+            label,
+            style: AppTextStyles.label.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// The design's input: raised fill, hairline border, cyan focus ring, red
+/// error ring, 16px corners. [hintText] or [labelText].
+InputDecoration _kitInputDecoration({
+  String? hintText,
+  String? labelText,
+  IconData? prefixIcon,
+}) {
+  OutlineInputBorder border(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16.r),
+        borderSide: BorderSide(color: color, width: width),
+      );
+  return InputDecoration(
+    hintText: hintText,
+    hintStyle: AppTextStyles.body.copyWith(color: AppColors.textMuted),
+    labelText: labelText,
+    labelStyle: AppTextStyles.body.copyWith(color: AppColors.textSecondary),
+    floatingLabelStyle: AppTextStyles.label.copyWith(
+      color: AppColors.accentCyan,
+    ),
+    prefixIcon: prefixIcon == null
+        ? null
+        : Icon(prefixIcon, color: AppColors.accentCyan, size: 20.r),
+    filled: true,
+    fillColor: const Color(0x0AFFFFFF), // white 4%, as the design's tiles
+    contentPadding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 14.h),
+    errorStyle: AppTextStyles.caption.copyWith(color: KitTone.crit.color),
+    errorMaxLines: 2,
+    border: border(KitColors.line),
+    enabledBorder: border(KitColors.line),
+    focusedBorder: border(AppColors.accentCyan, 1.5),
+    errorBorder: border(AppColors.statusCritical),
+    focusedErrorBorder: border(AppColors.statusCritical, 1.5),
+  );
 }
 
 /// Change-password form. Pops `true` once the three fields are valid (the
@@ -656,8 +570,6 @@ class _ChangePasswordDialog extends StatefulWidget {
 }
 
 class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
-  static const Color _errorRed = Color(0xFFFF1744);
-
   final _current = TextEditingController();
   final _next = TextEditingController();
   final _confirm = TextEditingController();
@@ -689,85 +601,91 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
     Navigator.pop(context, true);
   }
 
-  InputDecoration _decoration(String label) {
-    return InputDecoration(
-      labelText: label,
-      labelStyle: const TextStyle(color: AppColors.accentCyan),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12.r),
-        borderSide: BorderSide(
-          color: AppColors.accentCyan.withValues(alpha: 0.3),
-        ),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12.r),
-        borderSide: const BorderSide(color: AppColors.accentCyan),
-      ),
-    );
-  }
-
   Widget _field(TextEditingController controller, String label) {
     return TextField(
       controller: controller,
       obscureText: true,
-      style: const TextStyle(color: AppColors.textLight),
-      decoration: _decoration(label),
+      style: AppTextStyles.body.copyWith(height: 1.3),
+      decoration: _kitInputDecoration(labelText: label),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: AppColors.surfaceDark,
+      backgroundColor: KitColors.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20.r),
+        side: const BorderSide(color: KitColors.line),
       ),
-      title: Text(
-        context.tr('change_password'),
-        style: const TextStyle(color: AppColors.textLight),
-      ),
+      title: Text(context.tr('change_password'), style: AppTextStyles.title),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              context.tr('password_change_unavailable'),
-              style: TextStyle(fontSize: 13.sp, color: AppColors.accentOrange),
+            // Up-front notice: the change can't be applied yet.
+            Container(
+              padding: EdgeInsets.all(10.r),
+              decoration: BoxDecoration(
+                color: KitTone.orange.soft,
+                borderRadius: BorderRadius.circular(12.r),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 18.r,
+                    color: AppColors.accentOrange,
+                  ),
+                  SizedBox(width: 8.w),
+                  Expanded(
+                    child: Text(
+                      context.tr('password_change_unavailable'),
+                      style: AppTextStyles.label.copyWith(
+                        color: AppColors.accentOrange,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            SizedBox(height: 15.h),
+            SizedBox(height: 16.h),
             _field(_current, context.tr('current_password')),
-            SizedBox(height: 15.h),
+            SizedBox(height: 12.h),
             _field(_next, context.tr('new_password')),
-            SizedBox(height: 15.h),
+            SizedBox(height: 12.h),
             _field(_confirm, context.tr('confirm_new_password')),
             if (_error != null) ...[
               SizedBox(height: 12.h),
-              Text(
-                _error!,
-                style: TextStyle(fontSize: 13.sp, color: _errorRed),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: AppTextStyles.label.copyWith(
+                    color: KitTone.crit.color,
+                  ),
+                ),
               ),
             ],
           ],
         ),
       ),
+      actionsPadding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
       actions: [
-        TextButton(
+        KitButton(
+          label: context.tr('cancel'),
+          variant: KitButtonVariant.raised,
+          compact: true,
+          expand: false,
           onPressed: () => Navigator.pop(context),
-          child: Text(
-            context.tr('cancel'),
-            style: const TextStyle(color: AppColors.accentCyan),
-          ),
         ),
-        ElevatedButton(
+        KitButton(
+          label: context.tr('update'),
+          compact: true,
+          expand: false,
           onPressed: _submit,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.accentCyan,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10.r),
-            ),
-          ),
-          child: Text(context.tr('update')),
         ),
       ],
     );

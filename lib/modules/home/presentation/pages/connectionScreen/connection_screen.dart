@@ -11,7 +11,10 @@ import 'package:share_plus/share_plus.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/bmw_cbs.dart';
 import '../../../../../core/services/obd_service.dart';
+import '../../../../../core/theme/app_text_styles.dart';
+import '../../../../../core/ui_kit/ui_kit.dart';
 
 // ── ELM327 / OBD device detection ────────────────────────────────────────────
 
@@ -72,10 +75,7 @@ class ConnectionScreen extends StatefulWidget {
   State<ConnectionScreen> createState() => _ConnectionScreenState();
 }
 
-class _ConnectionScreenState extends State<ConnectionScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _pulseController;
-
+class _ConnectionScreenState extends State<ConnectionScreen> {
   _BtState _btState = _BtState.checkingPermission;
   List<ScanResult> _scanResults = [];
   BluetoothDevice? _connectingDevice;
@@ -88,10 +88,6 @@ class _ConnectionScreenState extends State<ConnectionScreen>
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
-      duration: const Duration(seconds: 2),
-      vsync: this,
-    )..repeat();
     _obdStateSub = OBDService.instance.connectionStateStream.listen(
       _onObdState,
     );
@@ -273,6 +269,9 @@ class _ConnectionScreenState extends State<ConnectionScreen>
     device != null ? _connectToDevice(device) : _startScan();
   }
 
+  /// A service-data read is in flight.
+  bool _readingService = false;
+
   Future<void> _copyLog() async {
     await Clipboard.setData(
       ClipboardData(text: OBDService.instance.diagnosticReport()),
@@ -283,11 +282,256 @@ class _ConnectionScreenState extends State<ConnectionScreen>
     );
   }
 
+  /// Reads the car's service data and shows it verbatim, with a Copy
+  /// button. Raw because BMW documents the fields of its service record
+  /// but not their order: the bytes have to be read off a real car before
+  /// they can be turned into service intervals, and a guessed decoding
+  /// would show a wrong one.
+  Future<void> _readServiceData() async {
+    if (_readingService) return;
+    setState(() => _readingService = true);
+    final vin = await OBDService.instance.getVin();
+    final data = await OBDService.instance.readServiceData(vin);
+    if (!mounted) return;
+    setState(() => _readingService = false);
+
+    // 0x1001 is the service block; everything else read alongside it is
+    // context (odometer, on-board date) that needs no framing.
+    final cbs = CbsRecords.parse(data[0x1001]);
+    final text = data.isEmpty
+        ? ''
+        : [
+            for (final e in data.entries)
+              '${e.key.toRadixString(16).toUpperCase().padLeft(4, '0')}: '
+                  '${OBDService.hexBytes(e.value)}',
+          ].join('\n');
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('service_data_title'),
+          style: AppTextStyles.title,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  data.isEmpty ? 'service_data_none' : 'service_data_hint',
+                ),
+                style: AppTextStyles.caption,
+              ),
+              // What the service block could be read as, which is as far
+              // as the published descriptions go: how many records, how
+              // long each is, and which service item each belongs to.
+              // The values inside a record still need a layout read off a
+              // real car, so they are not shown rather than guessed.
+              if (data.isNotEmpty) ...[
+                SizedBox(height: 10.h),
+                if (cbs == null)
+                  Text(
+                    dialogContext.tr('cbs_unframed'),
+                    style: AppTextStyles.caption.copyWith(
+                      color: KitTone.warn.color,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    dialogContext.tr('cbs_items_found'),
+                    style: AppTextStyles.caption,
+                  ),
+                  SizedBox(height: 4.h),
+                  for (final item in cbs.items)
+                    Text(
+                      '• ${item.name}',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.accentCyan,
+                      ),
+                    ),
+                ],
+              ],
+              if (text.isNotEmpty) ...[
+                SizedBox(height: 12.h),
+                SelectableText(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: AppTextStyles.caption.copyWith(
+                    fontFamily: 'monospace',
+                    color: AppColors.accentCyan,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.tr('service_data_copied'))),
+                );
+              },
+              child: Text(dialogContext.tr('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(dialogContext.tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A discovery sweep is in flight.
+  bool _discovering = false;
+
+  /// Sweeps the car for modules (for makers with no published addresses)
+  /// and shows what answered, with a Copy button: the car is the only
+  /// source for these makers, so the result is meant to be sent to us.
+  Future<void> _discoverModules() async {
+    if (_discovering) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('discover_title'),
+          style: AppTextStyles.title,
+        ),
+        content: Text(
+          dialogContext.tr('discover_body'),
+          style: AppTextStyles.caption,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(dialogContext.tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(dialogContext.tr('discover_start')),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+
+    setState(() => _discovering = true);
+    final progress = ValueNotifier<(int, int)>((0, 1));
+    var stop = false;
+    // Progress with a Stop that really stops: the sweep checks it before
+    // every probe, so the car is not left being talked at.
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: KitColors.card,
+          title: Text(
+            dialogContext.tr('discover_running'),
+            style: AppTextStyles.title,
+          ),
+          content: ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (_, p, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: p.$1 / p.$2),
+                SizedBox(height: 8.h),
+                Text('${p.$1} / ${p.$2}', style: AppTextStyles.caption),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => stop = true,
+              child: Text(dialogContext.tr('discover_stop')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final found = await OBDService.instance.discoverModules(
+      onProgress: (done, total) => progress.value = (done, total),
+      shouldStop: () => stop,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(); // the progress dialog
+    progress.dispose();
+    setState(() => _discovering = false);
+
+    final text = found.map((m) => m.summary).join('\n');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('discover_results_title'),
+          style: AppTextStyles.title,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  found.isEmpty ? 'discover_none' : 'discover_hint',
+                ),
+                style: AppTextStyles.caption,
+              ),
+              if (text.isNotEmpty) ...[
+                SizedBox(height: 12.h),
+                SelectableText(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: AppTextStyles.caption.copyWith(
+                    fontFamily: 'monospace',
+                    color: AppColors.accentCyan,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.tr('discover_copied'))),
+                );
+              },
+              child: Text(dialogContext.tr('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(dialogContext.tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _shareLog() async {
     try {
       await Share.share(
         OBDService.instance.diagnosticReport(),
-        subject: 'MyCar OBD diagnostic log',
+        subject: 'Miqdam Car OBD diagnostic log',
       );
     } catch (_) {} // no share sheet available: Copy still works
   }
@@ -304,7 +548,6 @@ class _ConnectionScreenState extends State<ConnectionScreen>
 
   @override
   void dispose() {
-    _pulseController.dispose();
     _scanSub?.cancel();
     _adapterSub?.cancel();
     _obdStateSub?.cancel();
@@ -368,48 +611,97 @@ class _ConnectionScreenState extends State<ConnectionScreen>
   String get _failureKey =>
       _failureKeys[OBDService.instance.lastError?.reason] ?? 'obd_init_failed';
 
+  // ── Look per state ────────────────────────────────────────────────────────
+
+  /// Waiting on the OS / the BLE stack: the radar rings pulse.
+  bool get _isBusy =>
+      _btState == _BtState.checkingPermission ||
+      _btState == _BtState.scanning ||
+      _btState == _BtState.connecting;
+
+  /// Yellow when the user must act on the phone (permission, Bluetooth,
+  /// location), red when the adapter / car failed; cyan otherwise.
+  KitTone get _tone => switch (_btState) {
+    _BtState.permissionDenied ||
+    _BtState.btOff ||
+    _BtState.locationServicesOff => KitTone.warn,
+    _BtState.initFailed || _BtState.connectionLost => KitTone.crit,
+    _ => KitTone.cyan,
+  };
+
+  bool get _isProblem => _tone != KitTone.cyan;
+
+  IconData get _statusIcon => switch (_btState) {
+    _BtState.checkingPermission => Icons.bluetooth_rounded,
+    _BtState.scanning => Icons.bluetooth_searching_rounded,
+    _BtState.connecting => Icons.bluetooth_rounded,
+    _BtState.connected => Icons.bluetooth_connected_rounded,
+    _BtState.permissionDenied => Icons.lock_outline_rounded,
+    _BtState.btOff => Icons.bluetooth_disabled_rounded,
+    _BtState.locationServicesOff => Icons.location_off_rounded,
+    // The adapter answered — it's the car that stayed silent (an EV that
+    // is on but shares no standard OBD-II data gets an EV icon).
+    _BtState.initFailed => switch (OBDService.instance.lastError?.reason) {
+      OBDFailureReason.ecuNotResponding => Icons.directions_car,
+      OBDFailureReason.noStandardObdData => Icons.electric_car,
+      _ => Icons.bluetooth_disabled_rounded,
+    },
+    _BtState.connectionLost => Icons.link_off_rounded,
+  };
+
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    final showDevices =
+        _btState == _BtState.scanning ||
+        _btState == _BtState.connecting ||
+        _btState == _BtState.initFailed ||
+        _btState == _BtState.connectionLost ||
+        _btState == _BtState.connected;
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.backgroundDark, AppColors.backgroundDarkBlue],
-          ),
-        ),
+      backgroundColor: KitColors.screen,
+      body: KitBackground(
+        navy: true,
         child: SafeArea(
           child: Padding(
-            padding: EdgeInsets.all(20.r),
+            padding: EdgeInsets.fromLTRB(20.w, 8.h, 20.w, 12.h),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildHeader(context),
-                SizedBox(height: 40.h),
+                _buildTopBar(context),
                 Expanded(
                   child: SingleChildScrollView(
+                    padding: EdgeInsets.only(top: 4.h, bottom: 16.h),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _buildTitle(context),
-                        SizedBox(height: 30.h),
-                        _buildStatusCard(context),
-                        SizedBox(height: 30.h),
-                        if (_btState == _BtState.scanning ||
-                            _btState == _BtState.connecting ||
-                            _btState == _BtState.initFailed ||
-                            _btState == _BtState.connectionLost ||
-                            _btState == _BtState.connected)
+                        SizedBox(height: 12.h),
+                        Center(
+                          child: _Radar(
+                            icon: _statusIcon,
+                            tone: _tone,
+                            animate: _isBusy,
+                            busy: _btState == _BtState.connecting,
+                            // Smaller on problem states: the explanation
+                            // card below matters more than the radar.
+                            compact: _isProblem,
+                          ),
+                        ),
+                        SizedBox(height: 12.h),
+                        _buildStatus(context),
+                        if (showDevices) ...[
+                          SizedBox(height: 20.h),
                           _buildDeviceList(context),
-                        SizedBox(height: 24.h),
+                        ],
                       ],
                     ),
                   ),
                 ),
+                SizedBox(height: 8.h),
                 _buildActionButton(context),
-                SizedBox(height: 12.h),
+                SizedBox(height: 6.h),
                 _buildBottomText(context),
               ],
             ),
@@ -419,35 +711,32 @@ class _ConnectionScreenState extends State<ConnectionScreen>
     );
   }
 
-  // ── Header ────────────────────────────────────────────────────────────────
+  // ── Top bar ───────────────────────────────────────────────────────────────
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildTopBar(BuildContext context) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          context.tr('app_name'),
-          style: TextStyle(
-            fontSize: 24.sp,
-            fontWeight: FontWeight.w900,
-            color: AppColors.accentCyan,
-            shadows: const [
-              Shadow(color: AppColors.accentCyan, blurRadius: 20),
-            ],
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: MiqdamInlineLogo(
+              label: context.tr('app_name'),
+              size: 18.sp,
+            ),
           ),
         ),
-        Container(
-          width: 40.w,
-          height: 40.h,
-          decoration: BoxDecoration(
-            color: AppColors.white.withValues(alpha: 0.05),
-            border: Border.all(color: AppColors.accentCyan),
-            borderRadius: BorderRadius.circular(10.r),
+        IconButton(
+          tooltip: context.tr('settings'),
+          onPressed: () => Navigator.pushNamed(context, AppRoutes.settings),
+          style: IconButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            backgroundColor: AppColors.surfaceGlass,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12.r),
+              side: const BorderSide(color: KitColors.line),
+            ),
           ),
-          child: IconButton(
-            icon: Icon(Icons.settings, color: AppColors.accentCyan, size: 20.r),
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.settings),
-          ),
+          icon: Icon(Icons.settings, color: AppColors.accentCyan, size: 20.r),
         ),
       ],
     );
@@ -458,69 +747,72 @@ class _ConnectionScreenState extends State<ConnectionScreen>
   Widget _buildTitle(BuildContext context) {
     return Column(
       children: [
-        Text(
-          context.tr('connect_to_vehicle'),
-          style: TextStyle(
-            fontSize: 28.sp,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textLight,
+        Semantics(
+          header: true,
+          child: Text(
+            context.tr('connect_to_vehicle'),
+            textAlign: TextAlign.center,
+            style: AppTextStyles.headline.copyWith(fontSize: 22.sp),
           ),
         ),
-        SizedBox(height: 10.h),
+        SizedBox(height: 4.h),
         Text(
           context.tr('select_obd_adapter'),
-          style: TextStyle(
-            fontSize: 14.sp,
-            color: AppColors.accentCyan,
-            fontWeight: FontWeight.w300,
-            letterSpacing: 2,
+          textAlign: TextAlign.center,
+          style: AppTextStyles.label.copyWith(
+            fontWeight: FontWeight.w400,
+            color: AppColors.textSecondary,
           ),
         ),
       ],
     );
   }
 
-  // ── Status card ───────────────────────────────────────────────────────────
+  // ── Status ────────────────────────────────────────────────────────────────
 
-  Widget _buildStatusCard(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.all(30.r),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppColors.white.withValues(alpha: 0.05),
-            AppColors.white.withValues(alpha: 0.02),
-          ],
+  /// Status line under the radar. Problems get a tinted card so the longer
+  /// explanation, the clone hint and the log actions read as one block.
+  Widget _buildStatus(BuildContext context) {
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _statusMessage(context),
+          textAlign: TextAlign.center,
+          style: AppTextStyles.title.copyWith(
+            fontSize: 16.sp,
+            fontWeight: FontWeight.w700,
+            color: _isProblem ? _tone.color : AppColors.textLight,
+          ),
         ),
-        border: Border.all(color: _accentColor.withValues(alpha: 0.3)),
-        borderRadius: BorderRadius.circular(20.r),
-      ),
-      child: Column(
-        children: [
-          _buildStatusIcon(),
-          SizedBox(height: 20.h),
-          Text(
-            _statusMessage(context),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 18.sp,
-              fontWeight: FontWeight.w600,
-              color: _accentColor,
-            ),
+        SizedBox(height: 6.h),
+        Text(
+          _statusSubtitle(context),
+          textAlign: TextAlign.center,
+          style: AppTextStyles.label.copyWith(
+            fontWeight: FontWeight.w400,
+            height: 1.55,
+            color: AppColors.textSecondary,
           ),
-          SizedBox(height: 10.h),
-          Text(
-            _statusSubtitle(context),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14.sp,
-              color: AppColors.textLight.withValues(alpha: 0.7),
-            ),
-          ),
-          ..._buildStatusExtras(context),
-        ],
+        ),
+        ..._buildStatusExtras(context),
+      ],
+    );
+    if (!_isProblem) {
+      return Semantics(
+        liveRegion: true,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 8.w),
+          child: content,
+        ),
+      );
+    }
+    return Semantics(
+      liveRegion: true,
+      child: KitCard(
+        accent: _tone.solid,
+        padding: EdgeInsets.fromLTRB(16.w, 16.h, 16.w, 14.h),
+        child: content,
       ),
     );
   }
@@ -535,17 +827,29 @@ class _ConnectionScreenState extends State<ConnectionScreen>
         if (info?.version != null) info!.version!,
         if (info?.protocol != null) info!.protocol!,
       ];
-      if (parts.isEmpty) return const [];
       return [
-        SizedBox(height: 10.h),
-        Text(
-          parts.join(' · '),
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12.sp,
-            color: AppColors.accentCyan.withValues(alpha: 0.7),
+        if (parts.isNotEmpty) SizedBox(height: 10.h),
+        if (parts.isNotEmpty)
+          Center(
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 5.h),
+            decoration: BoxDecoration(
+              color: KitTone.cyan.soft,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              parts.join(' · '),
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.ltr,
+              style: AppTextStyles.caption.copyWith(
+                fontSize: 12.sp,
+                fontWeight: FontWeight.w600,
+                color: AppColors.accentCyan,
+              ),
+            ),
           ),
         ),
+        ..._logActions(context),
       ];
     }
     if (_btState != _BtState.initFailed &&
@@ -557,242 +861,176 @@ class _ConnectionScreenState extends State<ConnectionScreen>
       if (_btState == _BtState.initFailed &&
           (error?.suggestsCloneAdapter ?? false)) ...[
         SizedBox(height: 12.h),
-        Text(
-          context
-              .tr('obd_clone_hint')
-              .replaceAll('{version}', error!.adapterVersion!),
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13.sp, color: AppColors.accentOrange),
-        ),
-      ],
-      SizedBox(height: 12.h),
-      Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 8.w,
-        children: [
-          TextButton.icon(
-            onPressed: _copyLog,
-            icon: Icon(Icons.copy, size: 16.r, color: AppColors.accentCyan),
-            label: Text(
-              context.tr('copy_diagnostic_log'),
-              style: TextStyle(fontSize: 13.sp, color: AppColors.accentCyan),
-            ),
+        Container(
+          padding: EdgeInsets.all(12.r),
+          decoration: BoxDecoration(
+            color: KitTone.warn.soft,
+            borderRadius: BorderRadius.circular(14.r),
           ),
-          TextButton.icon(
-            onPressed: _shareLog,
-            icon: Icon(Icons.share, size: 16.r, color: AppColors.accentCyan),
-            label: Text(
-              context.tr('share_diagnostic_log'),
-              style: TextStyle(fontSize: 13.sp, color: AppColors.accentCyan),
-            ),
-          ),
-        ],
-      ),
-    ];
-  }
-
-  Color get _accentColor {
-    switch (_btState) {
-      case _BtState.connected:
-        return AppColors.accentOrange;
-      case _BtState.permissionDenied:
-      case _BtState.btOff:
-      case _BtState.locationServicesOff:
-      case _BtState.initFailed:
-      case _BtState.connectionLost:
-        return Colors.redAccent;
-      default:
-        return AppColors.accentCyan;
-    }
-  }
-
-  Widget _buildStatusIcon() {
-    switch (_btState) {
-      case _BtState.connected:
-        return _iconCircle(Icons.bluetooth_connected, AppColors.accentOrange);
-
-      case _BtState.permissionDenied:
-        return _iconCircle(Icons.no_encryption, Colors.redAccent);
-
-      case _BtState.btOff:
-        return _iconCircle(Icons.bluetooth_disabled, Colors.redAccent);
-
-      case _BtState.locationServicesOff:
-        return _iconCircle(Icons.location_off, Colors.redAccent);
-
-      case _BtState.initFailed:
-        // The adapter answered — it's the car that stayed silent (an EV that
-        // is on but shares no standard OBD-II data gets an EV icon).
-        final icon = switch (OBDService.instance.lastError?.reason) {
-          OBDFailureReason.ecuNotResponding => Icons.directions_car,
-          OBDFailureReason.noStandardObdData => Icons.electric_car,
-          _ => Icons.bluetooth_disabled,
-        };
-        return _iconCircle(icon, Colors.redAccent);
-
-      case _BtState.connectionLost:
-        return _iconCircle(Icons.link_off, Colors.redAccent);
-
-      case _BtState.connecting:
-        return SizedBox(
-          width: 80.w,
-          height: 80.h,
-          child: Stack(
-            alignment: Alignment.center,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircularProgressIndicator(
-                color: AppColors.accentCyan,
-                strokeWidth: 2,
-              ),
               Icon(
-                Icons.settings_remote,
-                size: 35.r,
-                color: AppColors.accentCyan,
+                Icons.info_outline_rounded,
+                size: 18.r,
+                color: KitTone.warn.color,
               ),
-            ],
-          ),
-        );
-
-      case _BtState.scanning:
-      case _BtState.checkingPermission:
-        return SizedBox(
-          width: 120.w,
-          height: 120.h,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              ...List.generate(3, (i) {
-                return AnimatedBuilder(
-                  animation: _pulseController,
-                  builder: (_, __) {
-                    final progress = (_pulseController.value + i * 0.33) % 1.0;
-                    return Opacity(
-                      opacity: 1.0 - progress,
-                      child: Transform.scale(
-                        scale: 0.5 + progress,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: AppColors.accentCyan,
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                );
-              }),
-              Container(
-                width: 60.w,
-                height: 60.h,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.accentCyan.withValues(alpha: 0.1),
-                ),
-                child: Icon(
-                  Icons.bluetooth_searching,
-                  size: 40.r,
-                  color: AppColors.accentCyan,
-                ),
-              ),
-            ],
-          ),
-        );
-    }
-  }
-
-  Widget _iconCircle(IconData icon, Color color) {
-    return Container(
-      width: 80.w,
-      height: 80.h,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: color.withValues(alpha: 0.1),
-        border: Border.all(color: color, width: 2),
-      ),
-      child: Icon(icon, size: 40.r, color: color),
-    );
-  }
-
-  // ── Device list ───────────────────────────────────────────────────────────
-
-  Widget _buildDeviceList(BuildContext context) {
-    if (_scanResults.isEmpty && _btState == _BtState.scanning) {
-      return Padding(
-        padding: EdgeInsets.symmetric(vertical: 10.h),
-        child: Text(
-          context.tr('no_devices_found'),
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14.sp,
-            color: AppColors.textLight.withValues(alpha: 0.5),
-          ),
-        ),
-      );
-    }
-
-    // Connected without a scan in this screen (opened from the dashboard):
-    // list the live adapter on its own so it can be tapped to disconnect.
-    final connected = _connectedDevice;
-    if (connected != null &&
-        !_scanResults.any((r) => r.device.remoteId == connected.remoteId)) {
-      return _buildDeviceItem(context, connected);
-    }
-
-    if (_scanResults.isEmpty) return const SizedBox.shrink();
-
-    // OBD/ELM327 devices float to the top of the list.
-    final sorted = [..._scanResults]
-      ..sort((a, b) {
-        final aObd = _isOBDDevice(a.device.platformName) ? 0 : 1;
-        final bObd = _isOBDDevice(b.device.platformName) ? 0 : 1;
-        return aObd.compareTo(bObd);
-      });
-
-    final obdCount = sorted
-        .where((r) => _isOBDDevice(r.device.platformName))
-        .length;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              context.tr('available_devices'),
-              style: TextStyle(
-                fontSize: 12.sp,
-                letterSpacing: 2,
-                fontWeight: FontWeight.w600,
-                color: AppColors.accentCyan.withValues(alpha: 0.8),
-              ),
-            ),
-            if (obdCount > 0) ...[
-              SizedBox(width: 10.w),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF00E676).withValues(alpha: 0.15),
-                  border: Border.all(color: const Color(0xFF00E676)),
-                  borderRadius: BorderRadius.circular(20.r),
-                ),
+              SizedBox(width: 8.w),
+              Expanded(
                 child: Text(
-                  '$obdCount OBD',
-                  style: TextStyle(
-                    fontSize: 10.sp,
-                    color: const Color(0xFF00E676),
-                    fontWeight: FontWeight.w700,
+                  context
+                      .tr('obd_clone_hint')
+                      .replaceAll('{version}', error!.adapterVersion!),
+                  style: AppTextStyles.label.copyWith(
+                    fontWeight: FontWeight.w400,
+                    height: 1.5,
+                    color: KitTone.warn.color,
                   ),
                 ),
               ),
             ],
+          ),
+        ),
+      ],
+      ..._logActions(context),
+    ];
+  }
+
+  /// Copy / share the raw adapter traffic ([OBDService.diagnosticReport]).
+  /// Shown once connected too, not only after a failure: a module that
+  /// never answers (airbag, body…) leaves a healthy-looking link, and the
+  /// raw exchange is the only way to tell a wrong address from a refusal.
+  List<Widget> _logActions(BuildContext context) => [
+    SizedBox(height: 14.h),
+    Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8.w,
+      runSpacing: 8.h,
+      children: [
+        KitButton(
+          label: context.tr('copy_diagnostic_log'),
+          onPressed: _copyLog,
+          icon: Icons.copy_rounded,
+          variant: KitButtonVariant.ghost,
+          compact: true,
+          expand: false,
+        ),
+        KitButton(
+          label: context.tr('share_diagnostic_log'),
+          onPressed: _shareLog,
+          icon: Icons.share_rounded,
+          variant: KitButtonVariant.ghost,
+          compact: true,
+          expand: false,
+        ),
+        // Only worth offering on a live link: it asks the car.
+        if (_btState == _BtState.connected)
+          KitButton(
+            label: context.tr('read_service_data'),
+            onPressed: _readingService ? null : _readServiceData,
+            icon: Icons.build_rounded,
+            variant: KitButtonVariant.ghost,
+            compact: true,
+            expand: false,
+          ),
+        if (_btState == _BtState.connected)
+          KitButton(
+            label: context.tr('discover_modules'),
+            onPressed: _discovering ? null : _discoverModules,
+            icon: Icons.radar_rounded,
+            variant: KitButtonVariant.ghost,
+            compact: true,
+            expand: false,
+          ),
+      ],
+    ),
+  ];
+
+  // ── Device list ───────────────────────────────────────────────────────────
+
+  Widget _buildDeviceList(BuildContext context) {
+    final List<Widget> rows;
+    var obdCount = 0;
+    final connected = _connectedDevice;
+
+    if (_scanResults.isEmpty && _btState == _BtState.scanning) {
+      rows = [_buildNoDevices(context)];
+    } else if (connected != null &&
+        !_scanResults.any((r) => r.device.remoteId == connected.remoteId)) {
+      // Connected without a scan in this screen (opened from the dashboard):
+      // list the live adapter on its own so it can be tapped to disconnect.
+      rows = [_buildDeviceItem(context, connected)];
+    } else if (_scanResults.isEmpty) {
+      return const SizedBox.shrink();
+    } else {
+      // OBD/ELM327 devices float to the top of the list.
+      final sorted = [..._scanResults]
+        ..sort((a, b) {
+          final aObd = _isOBDDevice(a.device.platformName) ? 0 : 1;
+          final bObd = _isOBDDevice(b.device.platformName) ? 0 : 1;
+          return aObd.compareTo(bObd);
+        });
+      obdCount = sorted
+          .where((r) => _isOBDDevice(r.device.platformName))
+          .length;
+      rows = [
+        for (final r in sorted)
+          _buildDeviceItem(context, r.device, rssi: r.rssi),
+      ];
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Flexible(
+              child: Semantics(
+                header: true,
+                child: KitCaption(context.tr('available_devices')),
+              ),
+            ),
+            if (obdCount > 0) ...[
+              SizedBox(width: 8.w),
+              // "2 OBD" must not flip to "OBD 2" in Arabic.
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: KitChip('$obdCount OBD', tone: KitTone.cyan),
+              ),
+            ],
           ],
         ),
-        SizedBox(height: 12.h),
-        ...sorted.map((r) => _buildDeviceItem(context, r.device, rssi: r.rssi)),
+        SizedBox(height: 10.h),
+        ...rows,
       ],
+    );
+  }
+
+  /// Empty list while the scan is still running.
+  Widget _buildNoDevices(BuildContext context) {
+    return KitCard(
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 14.h),
+      child: Row(
+        children: [
+          SizedBox.square(
+            dimension: 16.r,
+            child: const CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.accentCyan,
+            ),
+          ),
+          SizedBox(width: 12.w),
+          Expanded(
+            child: Text(
+              context.tr('no_devices_found'),
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w400,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -801,166 +1039,126 @@ class _ConnectionScreenState extends State<ConnectionScreen>
     BluetoothDevice device, {
     int? rssi,
   }) {
-    final name = device.platformName.isNotEmpty
-        ? device.platformName
-        : context.tr('unknown_device');
+    final hasName = device.platformName.isNotEmpty;
+    final name = hasName ? device.platformName : context.tr('unknown_device');
     final isObd = _isOBDDevice(device.platformName);
     final isConnecting = _connectingDevice?.remoteId == device.remoteId;
     final isConnected = _connectedDevice?.remoteId == device.remoteId;
     final isActive = isConnecting || isConnected;
 
-    // OBD devices get a green accent; others use the standard cyan.
-    final idleAccent = isObd
-        ? const Color(0xFF00E676)
-        : AppColors.accentCyan.withValues(alpha: 0.2);
+    final subtitle = isConnected
+        ? context.tr('conn_tap_disconnect')
+        : isConnecting
+        ? context.tr('please_wait')
+        : isObd
+        ? context.tr('conn_likely_obd')
+        : context.tr('conn_bt_device');
 
-    return GestureDetector(
-      onTap: (_btState == _BtState.connecting || _btState == _BtState.connected)
-          ? (isConnected ? _disconnect : null)
-          : () => _connectToDevice(device),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        margin: EdgeInsets.only(bottom: 12.h),
-        padding: EdgeInsets.all(16.r),
-        decoration: BoxDecoration(
-          color: isConnected
-              ? AppColors.accentOrange.withValues(alpha: 0.1)
-              : isConnecting
-              ? AppColors.accentCyan.withValues(alpha: 0.1)
-              : isObd
-              ? const Color(0xFF00E676).withValues(alpha: 0.05)
-              : AppColors.white.withValues(alpha: 0.03),
-          border: Border.all(
-            color: isConnected
-                ? AppColors.accentOrange
-                : isConnecting
-                ? AppColors.accentCyan
-                : idleAccent,
-            width: isActive || isObd ? 2 : 1,
-          ),
-          borderRadius: BorderRadius.circular(15.r),
-        ),
+    final Widget? trailing = isConnected
+        ? KitChip(context.tr('connected'), tone: KitTone.cyan)
+        : isConnecting
+        ? SizedBox.square(
+            dimension: 18.r,
+            child: const CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.accentCyan,
+            ),
+          )
+        : rssi != null
+        ? _buildSignal(rssi)
+        : null;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: 10.h),
+      child: KitCard(
+        accent: isActive ? AppColors.accentCyan : null,
+        color: isActive
+            ? Color.alphaBlend(
+                AppColors.accentCyan.withValues(alpha: 0.06),
+                KitColors.card,
+              )
+            : null,
+        onTap:
+            (_btState == _BtState.connecting || _btState == _BtState.connected)
+            ? (isConnected ? _disconnect : null)
+            : () => _connectToDevice(device),
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
         child: Row(
           children: [
-            // Icon container
-            Container(
-              width: 46.w,
-              height: 46.h,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: isConnected
-                      ? [AppColors.accentOrange, AppColors.backgroundDarkBlue]
-                      : isObd
-                      ? [const Color(0xFF00E676), AppColors.backgroundDarkBlue]
-                      : [AppColors.accentCyan, AppColors.backgroundDarkBlue],
-                ),
-                borderRadius: BorderRadius.circular(12.r),
-              ),
-              child: Icon(
-                isConnected ? Icons.bluetooth_connected : Icons.bluetooth,
-                color: AppColors.white,
-                size: 22.r,
-              ),
+            KitIconBadge(
+              isConnected
+                  ? Icons.bluetooth_connected_rounded
+                  : Icons.bluetooth_rounded,
+              tone: isObd || isActive ? KitTone.cyan : KitTone.neutral,
             ),
-            SizedBox(width: 14.w),
-            // Name + address + optional OBD badge
+            SizedBox(width: 12.w),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          name,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15.sp,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textLight,
-                          ),
-                        ),
-                      ),
-                      if (isObd) ...[
-                        SizedBox(width: 6.w),
-                        Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 6.w,
-                            vertical: 2.h,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(
-                              0xFF00E676,
-                            ).withValues(alpha: 0.15),
-                            border: Border.all(color: const Color(0xFF00E676)),
-                            borderRadius: BorderRadius.circular(6.r),
-                          ),
-                          child: Text(
-                            'ELM327',
-                            style: TextStyle(
-                              fontSize: 9.sp,
-                              color: const Color(0xFF00E676),
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  SizedBox(height: 4.h),
+                  // Adapter names are Latin: keep them left-to-right, but
+                  // aligned to the reading start (right in Arabic).
                   Text(
-                    device.remoteId.str,
-                    style: TextStyle(
-                      fontSize: 11.sp,
-                      color: AppColors.accentCyan.withValues(alpha: 0.7),
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: hasName ? TextDirection.ltr : null,
+                    style: AppTextStyles.title.copyWith(
+                      fontSize: 15.sp,
+                      fontWeight: FontWeight.w700,
                     ),
+                  ),
+                  SizedBox(height: 2.h),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
                   ),
                 ],
               ),
             ),
-            // Signal bars (unknown for an adapter connected before this screen)
-            if (rssi != null)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _buildSignalBars(rssi),
-                  SizedBox(height: 4.h),
-                  Text(
-                    '$rssi dBm',
-                    style: TextStyle(
-                      fontSize: 10.sp,
-                      color: AppColors.textLight.withValues(alpha: 0.5),
-                    ),
-                  ),
-                ],
-              ),
+            if (trailing != null) ...[SizedBox(width: 8.w), trailing],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildSignalBars(int rssi) {
+  /// Signal strength: three bars (always growing left-to-right) + dBm.
+  Widget _buildSignal(int rssi) {
     final strength = rssi >= -60
         ? 3
         : rssi >= -75
         ? 2
         : 1;
-    return Row(
-      children: List.generate(3, (i) {
-        final heights = [8.0, 12.0, 16.0];
-        return Container(
-          width: 4.w,
-          height: heights[i].h,
-          margin: EdgeInsets.only(left: 3.w),
-          decoration: BoxDecoration(
-            color: i < strength
-                ? AppColors.accentCyan
-                : AppColors.accentCyan.withValues(alpha: 0.25),
-            borderRadius: BorderRadius.circular(2.r),
-          ),
-        );
-      }),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          textDirection: TextDirection.ltr,
+          children: List.generate(3, (i) {
+            return Container(
+              width: 4.r,
+              height: (7 + i * 4).r,
+              margin: EdgeInsets.symmetric(horizontal: 1.5.r),
+              decoration: BoxDecoration(
+                color: i < strength ? AppColors.accentCyan : KitColors.track,
+                borderRadius: BorderRadius.circular(2.r),
+              ),
+            );
+          }),
+        ),
+        SizedBox(height: 4.h),
+        Text(
+          '$rssi dBm',
+          textDirection: TextDirection.ltr,
+          style: AppTextStyles.caption.copyWith(fontSize: 10.sp),
+        ),
+      ],
     );
   }
 
@@ -969,6 +1167,7 @@ class _ConnectionScreenState extends State<ConnectionScreen>
   Widget _buildActionButton(BuildContext context) {
     final String label;
     final VoidCallback? onPressed;
+    IconData? icon;
 
     switch (_btState) {
       case _BtState.connected:
@@ -978,19 +1177,23 @@ class _ConnectionScreenState extends State<ConnectionScreen>
       case _BtState.permissionDenied:
         label = context.tr('open_settings_btn');
         onPressed = openAppSettings;
+        icon = Icons.open_in_new_rounded;
         break;
       case _BtState.btOff:
       case _BtState.locationServicesOff:
         label = context.tr('btn_retry');
         onPressed = _startScan;
+        icon = Icons.refresh_rounded;
         break;
       case _BtState.initFailed:
         label = context.tr('btn_retry');
         onPressed = _retry;
+        icon = Icons.refresh_rounded;
         break;
       case _BtState.connectionLost:
         label = context.tr('btn_reconnect');
         onPressed = _reconnect;
+        icon = Icons.sync_rounded;
         break;
       case _BtState.scanning:
         label = context.tr('btn_scanning');
@@ -1006,77 +1209,191 @@ class _ConnectionScreenState extends State<ConnectionScreen>
         break;
     }
 
-    return Container(
-      width: double.infinity,
-      height: 56.h,
-      decoration: BoxDecoration(
-        gradient: onPressed != null
-            ? const LinearGradient(
-                colors: [AppColors.accentCyan, AppColors.accentOrange],
-              )
-            : null,
-        color: onPressed == null
-            ? AppColors.white.withValues(alpha: 0.1)
-            : null,
-        borderRadius: BorderRadius.circular(15.r),
-        boxShadow: onPressed != null
-            ? [
-                BoxShadow(
-                  color: AppColors.accentCyan.withValues(alpha: 0.3),
-                  blurRadius: 20,
-                  offset: const Offset(0, 10),
-                ),
-              ]
-            : null,
-      ),
-      child: ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.transparent,
-          shadowColor: AppColors.transparent,
-          disabledBackgroundColor: AppColors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15.r),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 16.sp,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 2,
-            color: AppColors.white,
-          ),
-        ),
-      ),
-    );
+    return KitButton(label: label, onPressed: onPressed, icon: icon);
   }
 
   // ── Bottom hint ───────────────────────────────────────────────────────────
 
   Widget _buildBottomText(BuildContext context) {
     if (_btState == _BtState.scanning) {
-      return GestureDetector(
-        onTap: _startScan,
-        child: Text(
-          context.tr('tap_to_rescan'),
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 13.sp,
-            color: AppColors.accentCyan.withValues(alpha: 0.7),
-            decoration: TextDecoration.underline,
-            decorationColor: AppColors.accentCyan.withValues(alpha: 0.7),
+      return Center(
+        child: TextButton.icon(
+          onPressed: _startScan,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            foregroundColor: AppColors.accentCyan,
+          ),
+          icon: Icon(Icons.refresh_rounded, size: 16.r),
+          label: Text(
+            context.tr('tap_to_rescan'),
+            style: AppTextStyles.label.copyWith(color: AppColors.accentCyan),
           ),
         ),
       );
     }
-    return Text(
-      context.tr('trouble_connecting'),
-      textAlign: TextAlign.center,
-      style: TextStyle(
-        fontSize: 13.sp,
-        color: AppColors.textLight.withValues(alpha: 0.5),
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: 6.h, horizontal: 8.w),
+      child: Text(
+        context.tr('trouble_connecting'),
+        textAlign: TextAlign.center,
+        style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
       ),
     );
   }
+}
+
+// ── Radar ─────────────────────────────────────────────────────────────────────
+
+/// The design's radar: two faint rings around a tinted core holding the
+/// state icon. While [animate], ripples travel outwards (skipped when the
+/// OS asks for reduced motion); [busy] adds a spinner around the core.
+class _Radar extends StatefulWidget {
+  const _Radar({
+    required this.icon,
+    required this.tone,
+    required this.animate,
+    required this.busy,
+    this.compact = false,
+  });
+
+  final IconData icon;
+  final KitTone tone;
+  final bool animate;
+  final bool busy;
+  final bool compact;
+
+  @override
+  State<_Radar> createState() => _RadarState();
+}
+
+class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  );
+
+  void _sync() {
+    final run =
+        widget.animate &&
+        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (run && !_pulse.isAnimating) {
+      _pulse.repeat();
+    } else if (!run && _pulse.isAnimating) {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_Radar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = (widget.compact ? 124 : 160).r;
+    final core = size * 0.48;
+    final color = widget.tone.solid;
+    return ExcludeSemantics(
+      child: SizedBox.square(
+        dimension: size,
+        child: CustomPaint(
+          painter: _RadarPainter(
+            pulse: _pulse,
+            color: color,
+            core: core / 2,
+            ripples: widget.animate,
+          ),
+          child: Center(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  width: core,
+                  height: core,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: color.withValues(alpha: 0.14),
+                    border: Border.all(color: color, width: 1.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.18),
+                        blurRadius: 24.r,
+                      ),
+                    ],
+                  ),
+                  child: Icon(widget.icon, size: core * 0.44, color: color),
+                ),
+                if (widget.busy)
+                  SizedBox.square(
+                    dimension: core + 10.r,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: color,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RadarPainter extends CustomPainter {
+  _RadarPainter({
+    required this.pulse,
+    required this.color,
+    required this.core,
+    required this.ripples,
+  }) : super(repaint: pulse);
+
+  final Animation<double> pulse;
+  final Color color;
+
+  /// Core radius.
+  final double core;
+  final bool ripples;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final outer = size.shortestSide / 2 - 1;
+    Paint ring(double alpha) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = color.withValues(alpha: alpha);
+
+    // Static rings (radii 54 / 40 / 26 in the mockup).
+    canvas.drawCircle(center, outer, ring(0.12));
+    canvas.drawCircle(center, outer * 0.74, ring(0.28));
+
+    if (!ripples) return;
+    for (var i = 0; i < 2; i++) {
+      final t = (pulse.value + i * 0.5) % 1.0;
+      canvas.drawCircle(
+        center,
+        core + (outer - core) * t,
+        ring(0.55 * (1 - t)),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RadarPainter old) =>
+      old.color != color || old.core != core || old.ripples != ripples;
 }

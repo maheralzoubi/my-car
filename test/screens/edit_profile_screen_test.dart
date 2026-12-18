@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mycar/core/app_services.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/profileScreen/edit_profile_screen.dart';
 
 import 'helpers/screen_harness.dart';
@@ -222,13 +223,14 @@ void main() {
 
       // Button shows a spinner and is disabled while saving.
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      final button = tester.widget<ElevatedButton>(
+      final button = tester.widget<KitButton>(
         find.ancestor(
           of: find.byType(CircularProgressIndicator),
-          matching: find.byType(ElevatedButton),
+          matching: find.byType(KitButton),
         ),
       );
       expect(button.onPressed, isNull);
+      expect(button.isLoading, isTrue);
 
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();

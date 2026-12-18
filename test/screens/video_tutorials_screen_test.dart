@@ -288,7 +288,7 @@ void main() {
         await tester.tap(find.text(tr('tut_title_o2_sensor', ar)));
         await tester.pumpAndSettle();
         expect(find.byType(VideoPlayerScreen), findsOneWidget);
-        expect(englishLeaks(tester, allow: {'CARDIAG'}), isEmpty);
+        expect(englishLeaks(tester), isEmpty);
       },
     );
 

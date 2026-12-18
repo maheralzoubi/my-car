@@ -10,6 +10,7 @@ import 'package:mycar/modules/roadside/presentation/bloc/roadside_bloc.dart';
 import 'package:mycar/modules/roadside/presentation/bloc/roadside_state.dart';
 import 'package:mycar/modules/roadside/presentation/pages/rating_screen.dart';
 import 'package:mycar/modules/roadside/presentation/pages/tracking_screen.dart';
+import 'package:mycar/modules/roadside/presentation/widgets/roadside_ui.dart';
 
 import 'roadside_screen_harness.dart';
 
@@ -50,8 +51,8 @@ void main() {
       expect(find.text('Ahmed Al-Rashidi'), findsOneWidget);
       expect(find.text('Flatbed Carrier  ·  ABC 1234'), findsOneWidget);
       expect(find.text('(1243 jobs)'), findsOneWidget);
-      // estimatedPrice 77.5 + $5 platform fee.
-      expect(find.text('\$83 cash'), findsOneWidget);
+      // The request's amount due (estimatedPrice 77.5) — no fee on top.
+      expect(find.text('${roadsideMoney(77.5)} cash'), findsOneWidget);
       // Cancelling is only offered once the driver is en route.
       expect(bannerCancel('Cancel'), findsNothing);
     });

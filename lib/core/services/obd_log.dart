@@ -64,7 +64,33 @@ class OBDLog {
 
   void error(String message) => _add(OBDLogKind.error, message);
 
-  void clear() => _entries.clear();
+  void clear() {
+    _entries.clear();
+    _pinned.clear();
+    _capture = null;
+  }
+
+  // ── Pinned sections ───────────────────────────────────────────────────────
+  // Live polling fills the ring buffer within a minute, so one-off exchanges
+  // worth diagnosing later (a module scan) are kept apart, by title; a new
+  // section with the same title replaces the old one.
+
+  final _pinned = <String, List<String>>{};
+  List<OBDLogEntry>? _capture;
+
+  Map<String, List<String>> get pinned => Map.unmodifiable(_pinned);
+
+  void pin(String title, List<String> lines) => _pinned[title] = lines;
+
+  /// Starts collecting every entry logged from now on, for [pinCapture].
+  void startCapture() => _capture = [];
+
+  /// Ends the capture and pins what it collected under [title].
+  void pinCapture(String title) {
+    final captured = _capture;
+    _capture = null;
+    if (captured != null) pin(title, [for (final e in captured) '$e']);
+  }
 
   /// Plain-text dump, oldest first, optionally preceded by [header] lines.
   String dump({List<String> header = const []}) {
@@ -73,6 +99,11 @@ class OBDLog {
       b.writeln(h);
     }
     if (header.isNotEmpty) b.writeln();
+    _pinned.forEach((title, lines) {
+      b.writeln('== $title ==');
+      lines.forEach(b.writeln);
+      b.writeln();
+    });
     if (_entries.isEmpty) b.writeln('(no adapter traffic recorded)');
     for (final e in _entries) {
       b.writeln(e);
@@ -81,7 +112,9 @@ class OBDLog {
   }
 
   void _add(OBDLogKind kind, String text) {
-    _entries.addLast(OBDLogEntry(DateTime.now(), kind, text));
+    final entry = OBDLogEntry(DateTime.now(), kind, text);
+    _capture?.add(entry);
+    _entries.addLast(entry);
     while (_entries.length > capacity) {
       _entries.removeFirst();
     }

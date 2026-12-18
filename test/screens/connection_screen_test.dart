@@ -66,8 +66,8 @@ void main() {
     await tester.pumpWidget(_wrap(const ConnectionScreen()));
     await tester.pump();
 
-    // "CARDIAG" is the en translation of 'app_name'
-    expect(find.text('CARDIAG'), findsOneWidget);
+    // "Miqdam Car" is the en translation of 'app_name'
+    expect(find.text('Miqdam Car'), findsOneWidget);
   });
 
   testWidgets('shows "Connect to Vehicle" title', (tester) async {
@@ -338,7 +338,7 @@ void main() {
     await tester.tap(find.text('Copy diagnostic log'));
     await tester.pump();
 
-    expect(copied, contains('MyCar OBD diagnostic log'));
+    expect(copied, contains('Miqdam Car OBD diagnostic log'));
     expect(copied, contains('ecuNotResponding'));
     expect(copied, contains('TX 0100'));
     expect(find.textContaining('Diagnostic log copied'), findsOneWidget);
@@ -386,5 +386,98 @@ void main() {
 
     expect(find.text('Connection lost'), findsOneWidget);
     expect(find.text('RECONNECT'), findsOneWidget);
+  });
+
+  // ── Module discovery ──────────────────────────────────────────────────────
+
+  group('module discovery', () {
+    Future<void> openConnected(WidgetTester tester) async {
+      await tester.pumpWidget(_wrap(const ConnectionScreen()));
+      await tester.pump();
+      await _drop(tester, fake);
+      await tester.tap(find.text('RECONNECT'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Connected to OBDII'), findsOneWidget);
+    }
+
+    Future<void> start(WidgetTester tester) async {
+      final button = find.text('Discover modules');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Look for this car\'s modules?'), findsOneWidget);
+    }
+
+    testWidgets('asks first; cancelling sends nothing', (tester) async {
+      await OBDService.instance.initialize(device());
+      await openConnected(tester);
+      await start(tester);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(fake.discoveryRuns, 0);
+    });
+
+    testWidgets('runs with progress, then shows what answered to copy', (
+      tester,
+    ) async {
+      fake.discoveredToReturn = const [
+        DiscoveredModule(
+          request: 0x7A0,
+          response: 0x7A8,
+          reply: '7E00',
+          systemName: 'ABS',
+        ),
+      ];
+      await OBDService.instance.initialize(device());
+      await openConnected(tester);
+      await start(tester);
+      await tester.tap(find.text('Start'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Looking for modules…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(fake.discoveryRuns, 1);
+      expect(find.text('Modules found'), findsOneWidget);
+      expect(
+        find.textContaining('7A0 → 7A8 · 7E00 · name "ABS"'),
+        findsOneWidget,
+      );
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.tap(find.text('Copy'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(copied, '7A0 → 7A8 · 7E00 · name "ABS"');
+      expect(find.textContaining('Send it to us'), findsOneWidget);
+    });
+
+    testWidgets('Stop ends the sweep', (tester) async {
+      fake.discoveryTotal = 50;
+      await OBDService.instance.initialize(device());
+      await openConnected(tester);
+      await start(tester);
+      await tester.tap(find.text('Start'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.text('Stop'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Looking for modules…'), findsNothing);
+      expect(find.textContaining('No module answered'), findsOneWidget);
+    });
   });
 }

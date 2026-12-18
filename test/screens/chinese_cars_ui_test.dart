@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/services/dtc_repository.dart';
 import 'package:mycar/core/services/obd_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/connectionScreen/connection_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/dashboardScreen/dashboard_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/dashboardScreen/obd_gauge.dart';
@@ -121,15 +122,19 @@ void main() {
     return overflows;
   }
 
-  /// Whether the warning light [key] is lit (its label is drawn orange).
+  /// Whether the warning light [key] is lit (its lamp tile shows a warning
+  /// or critical state).
   bool lit(WidgetTester tester, String key, Locale locale) {
-    final label = tester.widget<Text>(
-      find.descendant(
-        of: find.byType(GridView),
-        matching: find.text(tr(key, locale)),
+    final tile = tester.widget<KitLampTile>(
+      find.ancestor(
+        of: find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(tr(key, locale)),
+        ),
+        matching: find.byType(KitLampTile),
       ),
     );
-    return label.style?.color == const Color(0xFFFF6B35);
+    return tile.state == LampState.warn || tile.state == LampState.crit;
   }
 
   // ══ 1. Dashboard ═══════════════════════════════════════════════════════════
@@ -191,10 +196,12 @@ void main() {
             findsOneWidget,
           );
           // Battery: PID 0142 or the adapter's ATRV fallback — same field.
+          // Value and unit are separate texts ("14.2" + thin gap + "V").
           expect(
-            live(find.text('${d.batteryVoltage!.toStringAsFixed(1)}V'), locale),
+            live(find.text(d.batteryVoltage!.toStringAsFixed(1)), locale),
             findsOneWidget,
           );
+          expect(live(find.text('V'), locale), findsWidgets);
           if (d.coolantTempC != null) {
             expect(
               live(find.text(d.coolantTempC!.toStringAsFixed(0)), locale),
@@ -242,7 +249,7 @@ void main() {
           } else if (d.o2B1S1Voltage != null) {
             expect(
               live(
-                find.text('${d.o2B1S1Voltage!.toStringAsFixed(2)}V'),
+                find.text(d.o2B1S1Voltage!.toStringAsFixed(2)),
                 locale,
               ),
               findsOneWidget,

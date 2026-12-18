@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:mycar/core/constants/app_colors.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/videoTutorialsScreen/upload_video_screen.dart';
 
 import 'helpers/screen_harness.dart';
@@ -135,11 +137,14 @@ void main() {
       await _pump(tester);
       Color? colorOf(String key) =>
           tester.widget<Text>(find.text(tr(key))).style?.color;
+      // Selected pills use the cyan accent text (presentation design).
+      const selected = AppColors.accentCyan;
       // Intermediate is the default.
-      expect(colorOf('difficulty_intermediate'), Colors.white);
+      expect(colorOf('difficulty_intermediate'), selected);
+      expect(colorOf('difficulty_beginner'), isNot(selected));
       await tapVisible(tester, find.text(tr('difficulty_beginner')));
-      expect(colorOf('difficulty_beginner'), Colors.white);
-      expect(colorOf('difficulty_intermediate'), isNot(Colors.white));
+      expect(colorOf('difficulty_beginner'), selected);
+      expect(colorOf('difficulty_intermediate'), isNot(selected));
     });
 
     testWidgets('selecting a cost range moves the radio mark', (tester) async {
@@ -221,8 +226,8 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(_publish(), findsOneWidget);
-      final button = tester.widget<ElevatedButton>(
-        find.ancestor(of: _publish(), matching: find.byType(ElevatedButton)),
+      final button = tester.widget<KitButton>(
+        find.ancestor(of: _publish(), matching: find.byType(KitButton)),
       );
       expect(button.onPressed, isNotNull);
 

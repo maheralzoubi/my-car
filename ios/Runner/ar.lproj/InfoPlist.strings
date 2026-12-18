@@ -1,4 +1,6 @@
-/* Arabic permission prompts. English defaults live in Info.plist. */
+/* Arabic app name and permission prompts. English defaults live in Info.plist. */
+"CFBundleDisplayName" = "مقدام كار";
+"CFBundleName" = "مقدام كار";
 "NSBluetoothAlwaysUsageDescription" = "يُستخدم البلوتوث للاتصال بمحوّل OBD-II (ELM327) وقراءة بيانات تشخيص مركبتك.";
 "NSBluetoothPeripheralUsageDescription" = "يُستخدم البلوتوث للاتصال بمحوّل OBD-II (ELM327) وقراءة بيانات تشخيص مركبتك.";
 "NSLocationWhenInUseUsageDescription" = "يُستخدم موقعك لإرسال المساعدة على الطريق إلى مكانك وعرض مسار السائق إليك.";

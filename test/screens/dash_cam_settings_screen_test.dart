@@ -65,6 +65,22 @@ void main() {
       expectNoException(tester);
     });
 
+    for (final locale in [en, ar]) {
+      testWidgets('small phone, dash cam off: no overflow '
+          '(${locale.languageCode})', (tester) async {
+        await _pump(tester, locale: locale, size: smallPhone);
+        await tester.tap(_switches.at(0));
+        await tester.pumpAndSettle();
+        expectNoException(tester);
+        await tester.drag(
+          find.byType(SingleChildScrollView),
+          const Offset(0, -2000),
+        );
+        await tester.pumpAndSettle();
+        expectNoException(tester);
+      });
+    }
+
     testWidgets('Arabic UI shows no untranslated English copy', (tester) async {
       await _pump(tester, locale: ar);
       expect(englishLeaks(tester, allow: {'HD', '1080p', '720p'}), isEmpty);

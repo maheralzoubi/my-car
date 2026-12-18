@@ -282,6 +282,27 @@ void main() {
           OBDConnectionState.disconnected);
       expect(OBDService.instance.adapterInfo, isNull);
     });
+
+    test('drops the stale live snapshot and emits disconnected, like a drop',
+        () async {
+      await OBDService.instance.initialize(device);
+      OBDService.instance.startPolling();
+      final live = OBDService.instance.liveDataStream.listen((_) {});
+      fake.emitLiveData(const OBDLiveData(rpm: 900, speedKmh: 40));
+      await Future<void>.delayed(Duration.zero);
+      expect(OBDService.instance.currentData.rpm, 900);
+
+      final states = <OBDConnectionState>[];
+      final sub = OBDService.instance.connectionStateStream.listen(states.add);
+      await OBDService.instance.disconnect();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(states, [OBDConnectionState.disconnected]);
+      expect(OBDService.instance.currentData.rpm, isNull);
+      expect(OBDService.instance.currentData.speedKmh, isNull);
+      await sub.cancel();
+      await live.cancel();
+    });
   });
 
   // ── Connection state, failure reasons, adapter info ───────────────────────

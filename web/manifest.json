@@ -1,11 +1,11 @@
 {
-    "name": "mycar",
-    "short_name": "mycar",
+    "name": "Miqdam Car",
+    "short_name": "Miqdam Car",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0C0B12",
+    "theme_color": "#4A35D1",
+    "description": "Miqdam Car — car diagnostics and roadside help.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

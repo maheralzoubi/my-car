@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mycar/core/app_services.dart';
+import 'package:mycar/core/constants/app_colors.dart';
 import 'package:mycar/core/services/obd_service.dart';
 import 'package:mycar/modules/home/presentation/pages/authScreen/auth_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/connectionScreen/connection_screen.dart';
@@ -26,14 +27,14 @@ import 'helpers/flow_harness.dart';
 import 'helpers/obd_steps.dart';
 
 /// The bottom-nav item labelled with [key], as its icon's colour tells
-/// whether it is the selected tab (cyan) or not.
+/// whether it is the selected tab (brand primary) or not.
 bool _tabSelected(WidgetTester tester, IconData icon) {
   final nav = find.descendant(
     of: find.byType(DashboardScreen),
     matching: find.byIcon(icon),
   );
   final widget = tester.widget<Icon>(nav.last);
-  return widget.color == const Color(0xFF00D9FF);
+  return widget.color == AppColors.brandPrimary;
 }
 
 /// Smart Key header Row (back button + 24 sp title + Spacer + status chip,

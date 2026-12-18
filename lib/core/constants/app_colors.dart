@@ -9,41 +9,53 @@ import 'package:flutter/material.dart';
 abstract final class AppColors {
   AppColors._();
 
-  // ── Brand ────────────────────────────────────────────────────────────────
+  // ── Brand: Miqdam Car ────────────────────────────────────────────────────
+  // Violet ink with a desert-sand counter-accent. Source of truth for the
+  // logo and launcher icons too (branding/, see branding/README.md).
+
   /// Primary accent: actions, links, active states, live data.
-  static const Color accentCyan = Color(0xFF00D9FF);
+  static const Color brandPrimary = Color(0xFF9B8CFF);
+
+  /// Deeper violet for gradients and fills behind white (logo tile, icon).
+  static const Color brandPrimaryDeep = Color(0xFF4A35D1);
 
   /// Secondary accent: highlights, badges, secondary CTAs.
-  static const Color accentOrange = Color(0xFFFF6B35);
+  static const Color brandSecondary = Color(0xFFF4C58A);
+
+  /// Legacy name of [brandPrimary]; existing screens still use it.
+  static const Color accentCyan = brandPrimary;
+
+  /// Legacy name of [brandSecondary]; existing screens still use it.
+  static const Color accentOrange = brandSecondary;
 
   // ── Backgrounds & surfaces (darkest → lightest) ─────────────────────────
-  /// Default scaffold background.
-  static const Color backgroundDark = Color(0xFF0D0D0D);
+  /// Default scaffold background: ink with a violet undertone.
+  static const Color backgroundDark = Color(0xFF0C0B12);
 
-  /// Alternate deep-navy background (splash, connection, gradients).
-  static const Color backgroundDarkBlue = Color(0xFF0A1929);
+  /// Deep indigo for the top of "flow" screen gradients (splash, connection).
+  static const Color backgroundDeep = Color(0xFF1B1640);
 
   /// Cards, sheets, dialogs.
-  static const Color surfaceDark = Color(0xFF1C1B1F);
+  static const Color surfaceDark = Color(0xFF17151F);
 
   /// Raised elements on top of a surface (menus, snackbars, selected rows).
-  static const Color surfaceDarkElevated = Color(0xFF2D2D30);
+  static const Color surfaceDarkElevated = Color(0xFF25222F);
 
   /// Translucent fill for glass-style cards on any background.
   static const Color surfaceGlass = Color(0x0DFFFFFF); // white @ 5%
 
   // ── Text ─────────────────────────────────────────────────────────────────
   /// Primary text and icons.
-  static const Color textLight = Color(0xFFE8EAED);
+  static const Color textLight = Color(0xFFECEAF4);
 
   /// Secondary text: labels, captions, metadata.
-  static const Color textSecondary = Color(0xFF9AA0A6);
+  static const Color textSecondary = Color(0xFFA39FB5);
 
   /// Disabled text and placeholders.
-  static const Color textMuted = Color(0xFF5F6368);
+  static const Color textMuted = Color(0xFF67637A);
 
-  /// Text/icons placed on a cyan or orange fill.
-  static const Color onAccent = Color(0xFF0D0D0D);
+  /// Text/icons placed on a brand-primary or brand-secondary fill.
+  static const Color onAccent = Color(0xFF0C0B12);
 
   // ── Borders & dividers ───────────────────────────────────────────────────
   /// Card outlines, input borders, dividers.
@@ -65,13 +77,13 @@ abstract final class AppColors {
   // Not part of the app's visual language. Kept so existing screens compile;
   // migrate call sites to the tokens above.
 
-  @Deprecated('Use accentCyan')
+  @Deprecated('Use brandPrimary')
   static const Color primary = Color(0xFF6750A4);
-  @Deprecated('Use accentCyan')
+  @Deprecated('Use brandPrimary')
   static const Color primaryLight = Color(0xFFE8DEF8);
-  @Deprecated('Use accentCyan')
+  @Deprecated('Use brandPrimary')
   static const Color primaryDark = Color(0xFF4F378B);
-  @Deprecated('Use accentOrange')
+  @Deprecated('Use brandSecondary')
   static const Color secondary = Color(0xFF625B71);
   @Deprecated('Use surfaceDarkElevated')
   static const Color secondaryLight = Color(0xFFE7E0EC);

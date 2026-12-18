@@ -18,14 +18,22 @@ String profileInitials(String? name) {
 
 /// Contents of a circular avatar: the on-device profile photo when one was
 /// picked, otherwise the signed-in user's initials. The caller supplies the
-/// circle (size, gradient, shadow).
+/// circle (size, fill, border).
 class ProfileAvatarContent extends StatelessWidget {
-  const ProfileAvatarContent({super.key, required this.fontSize, this.name});
+  const ProfileAvatarContent({
+    super.key,
+    required this.fontSize,
+    this.name,
+    this.color = AppColors.accentCyan,
+  });
 
   final double fontSize;
 
   /// Name to take initials from; defaults to the session user.
   final String? name;
+
+  /// Initials color (cyan on the design's soft-cyan avatar circle).
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -49,14 +57,43 @@ class ProfileAvatarContent extends StatelessWidget {
     );
   }
 
+  // Initials are Latin letters (or '?'): always laid out left-to-right.
   Widget _initials() => Center(
-        child: Text(
-          profileInitials(name ?? AppServices.instance.session.name),
-          style: TextStyle(
-            fontSize: fontSize,
-            fontWeight: FontWeight.w900,
-            color: AppColors.white,
-          ),
+    child: Text(
+      profileInitials(name ?? AppServices.instance.session.name),
+      textDirection: TextDirection.ltr,
+      style: TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
+    ),
+  );
+}
+
+/// The design's avatar: a soft-cyan circle with a cyan hairline ring around
+/// [ProfileAvatarContent].
+class ProfileAvatar extends StatelessWidget {
+  const ProfileAvatar({super.key, required this.size, required this.fontSize});
+
+  /// Diameter (already scaled by the caller).
+  final double size;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: AppColors.accentCyan.withValues(alpha: 0.14),
+        border: Border.all(
+          color: AppColors.accentCyan.withValues(alpha: 0.45),
+          width: 1.5,
         ),
-      );
+      ),
+      child: ProfileAvatarContent(fontSize: fontSize),
+    );
+  }
 }
