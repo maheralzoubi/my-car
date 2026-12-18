@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+import 'engine_checks.dart';
 import 'obd_log.dart';
 import 'obd_modules.dart';
 
@@ -42,23 +43,28 @@ class OBDLiveData {
   final double? throttlePct;
   final double? fuelLevelPct;
   final double? engineLoad;
-  final double? batteryVoltage;  // PID 0142 — control module voltage (V)
-  final double? oilTempC;        // PID 015C — engine oil temperature (°C)
-  final double? fuelTrimShortPct;  // PID 0106 — STFT bank 1 (%)
-  final double? fuelTrimLongPct;   // PID 0107 — LTFT bank 1 (%)
-  final double? fuelTrimShortB2;   // PID 0108 — STFT bank 2 (%)  — V6/V8 only
-  final double? fuelTrimLongB2;    // PID 0109 — LTFT bank 2 (%)  — V6/V8 only
-  final double? o2B1S1Voltage;     // PID 0114 — O2 sensor bank 1 sensor 1 upstream (V)
-  final double? o2B1S2Voltage;     // PID 0115 — O2 sensor bank 1 sensor 2 downstream (V)
-  final double? o2B2S1Voltage;      // PID 0118 — O2 sensor bank 2 sensor 1 (V) — V6/V8
-  final double? intakeAirTempC;     // PID 010F — intake air temperature (°C)
-  final double? mapKpa;             // PID 010B — manifold absolute pressure (kPa)
-  final double? timingAdvanceDeg;   // PID 010E — ignition timing advance (°)
+  final double? batteryVoltage; // PID 0142 — control module voltage (V)
+  final double? oilTempC; // PID 015C — engine oil temperature (°C)
+  final double? fuelTrimShortPct; // PID 0106 — STFT bank 1 (%)
+  final double? fuelTrimLongPct; // PID 0107 — LTFT bank 1 (%)
+  final double? fuelTrimShortB2; // PID 0108 — STFT bank 2 (%)  — V6/V8 only
+  final double? fuelTrimLongB2; // PID 0109 — LTFT bank 2 (%)  — V6/V8 only
+  final double?
+  o2B1S1Voltage; // PID 0114 — O2 sensor bank 1 sensor 1 upstream (V)
+  final double?
+  o2B1S2Voltage; // PID 0115 — O2 sensor bank 1 sensor 2 downstream (V)
+  final double?
+  o2B2S1Voltage; // PID 0118 — O2 sensor bank 2 sensor 1 (V) — V6/V8
+  final double? intakeAirTempC; // PID 010F — intake air temperature (°C)
+  final double? mapKpa; // PID 010B — manifold absolute pressure (kPa)
+  final double? timingAdvanceDeg; // PID 010E — ignition timing advance (°)
   /// Wide-band upstream sensor (PID 0124, else 0134) — equivalence ratio λ.
   /// Only read when the narrow-band 0114 is not advertised.
   final double? lambdaB1S1;
-  final double? fuelRailPressureKpa; // PID 0123 — fuel rail gauge pressure (kPa) — diesel / GDI
-  final double? acceleratorPedalPct; // PID 0149 — accelerator pedal position D (%)
+  final double?
+  fuelRailPressureKpa; // PID 0123 — fuel rail gauge pressure (kPa) — diesel / GDI
+  final double?
+  acceleratorPedalPct; // PID 0149 — accelerator pedal position D (%)
 
   /// Readings this car does not provide: its ECU does not advertise the PID,
   /// or it never produced a value over several polls in which other PIDs
@@ -130,16 +136,17 @@ class ReadinessMonitor {
 
   const ReadinessMonitor({required this.name, required this.status});
 
-  bool get isReady       => status == MonitorStatus.ready;
-  bool get isNotReady    => status == MonitorStatus.notReady;
-  bool get isApplicable  => status != MonitorStatus.notApplicable;
+  bool get isReady => status == MonitorStatus.ready;
+  bool get isNotReady => status == MonitorStatus.notReady;
+  bool get isApplicable => status != MonitorStatus.notApplicable;
 }
 
 /// Summary returned by [OBDAdapter.getReadinessMonitors].
 class ReadinessResult {
-  final bool milOn;         // MIL (check engine) lamp status
-  final int  dtcCount;      // number of confirmed DTCs stored
+  final bool milOn; // MIL (check engine) lamp status
+  final int dtcCount; // number of confirmed DTCs stored
   final List<ReadinessMonitor> monitors;
+
   /// True for diesel (compression ignition) engines: PID 0101 byte B bit 3.
   final bool compressionIgnition;
 
@@ -200,7 +207,12 @@ enum OBDFailureReason {
 /// before failures were typed) and implements [Exception], so existing
 /// `on StateError` / `on Exception` handlers keep matching.
 class OBDConnectException extends StateError implements Exception {
-  OBDConnectException(this.reason, super.message, {this.adapterVersion, this.cause});
+  OBDConnectException(
+    this.reason,
+    super.message, {
+    this.adapterVersion,
+    this.cause,
+  });
 
   final OBDFailureReason reason;
 
@@ -275,6 +287,27 @@ abstract class OBDAdapter {
   /// unsupported or when the response cannot be parsed to 17 chars.
   Future<String?> getVin();
 
+  /// One battery-voltage reading for the battery test: the adapter's own
+  /// measurement of the OBD port's supply pin (ATRV) — which works with
+  /// the engine off and while it cranks — else the engine computer's
+  /// PID 0142. Null when neither answers.
+  Future<double?> readBatteryVoltage();
+
+  /// How long ago the codes were cleared (PIDs 0130, 0131, 014E, 0121);
+  /// fields the engine does not report stay null.
+  Future<ClearInfo> getClearInfo();
+
+  /// Per-cylinder misfire counters from service 06 (OBDMIDs A2–AD, CAN
+  /// cars). Empty when the engine reports none.
+  Future<Map<int, MisfireCount>> getMisfireCounts();
+
+  /// Asks every address in [bmwDiagAddresses] whether a module is there
+  /// (`3E 00`, which changes nothing), and logs the central gateway's raw
+  /// answer to `22 25 09` (its routing table, whose layout BMW does not
+  /// publish) for decoding later. Null when the adapter cannot address
+  /// single modules.
+  Future<List<ModuleProbe>?> probeBmwModules();
+
   /// Reads the fault codes of [profile]'s modules (ABS, airbag…) one by one
   /// with UDS service 0x19 — the modules a standard scan ([getDtcs]) never
   /// reaches. A module that answers but refuses the request is asked again
@@ -317,6 +350,15 @@ abstract class OBDAdapter {
     bool Function()? shouldStop,
   });
 
+  /// Everything [module] of [profile] says about itself — identity, every
+  /// stored fault with its status, every fault it can detect (the parts it
+  /// watches) and the snapshot of each stored fault. Read-only. Null when
+  /// the profile has no address for it or the adapter cannot reach modules.
+  Future<ModuleReport?> inspectModule(
+    VehicleProfile profile,
+    VehicleModule module,
+  );
+
   /// Clears every stored fault in one module of [profile].
   ///
   /// Standard OBD-II mode 04 ([clearDtcs]) only reaches the engine; this
@@ -358,7 +400,7 @@ class ProductionOBDAdapter implements OBDAdapter {
   /// default to keep the failed handshake's command sequence minimal;
   /// [OBDService] turns it on.
   ProductionOBDAdapter({this.identifyOnFailure = false, OBDLog? log})
-      : _log = log ?? OBDLog.instance;
+    : _log = log ?? OBDLog.instance;
 
   final bool identifyOnFailure;
   final OBDLog _log;
@@ -407,7 +449,7 @@ class ProductionOBDAdapter implements OBDAdapter {
 
   final _dataController = StreamController<OBDLiveData>.broadcast();
   Timer? _pollingTimer;
-  bool _polling = false;          // guard against overlapping polls
+  bool _polling = false; // guard against overlapping polls
   OBDLiveData _lastData = const OBDLiveData(); // last known good values
 
   // The 0100 reply that established the protocol — reused as the 0x01–0x20
@@ -479,11 +521,14 @@ class ProductionOBDAdapter implements OBDAdapter {
         timeout: const Duration(seconds: 15),
       );
     } catch (e) {
-      final timedOut = e is TimeoutException ||
+      final timedOut =
+          e is TimeoutException ||
           (e is FlutterBluePlusException &&
               e.code == FbpErrorCode.timeout.index);
       throw OBDConnectException(
-        timedOut ? OBDFailureReason.bleTimeout : OBDFailureReason.bleConnectFailed,
+        timedOut
+            ? OBDFailureReason.bleTimeout
+            : OBDFailureReason.bleConnectFailed,
         'BLE connect failed: $e',
         cause: e,
       );
@@ -518,7 +563,9 @@ class ProductionOBDAdapter implements OBDAdapter {
         'Ensure it is a BLE ELM327 adapter.',
       );
     }
-    _log.event('Write ${_writeChar!.uuid.str}, notify ${_notifyChar!.uuid.str}');
+    _log.event(
+      'Write ${_writeChar!.uuid.str}, notify ${_notifyChar!.uuid.str}',
+    );
 
     // ── 4. Subscribe to incoming data ─────────────────────────────────────
     try {
@@ -542,9 +589,9 @@ class ProductionOBDAdapter implements OBDAdapter {
     await Future.delayed(const Duration(milliseconds: 500));
     final handshake = [
       await _sendAT('ATE0', timeout: 2000), // echo off
-      await _sendAT('ATL0'),               // linefeeds off
-      await _sendAT('ATS0'),               // spaces off
-      await _sendAT('ATH0'),               // headers off
+      await _sendAT('ATL0'), // linefeeds off
+      await _sendAT('ATS0'), // spaces off
+      await _sendAT('ATH0'), // headers off
     ];
     // Not one reply: whatever is on the other end of this characteristic
     // pair isn't an ELM327 (or it's wedged). Don't sit through 25 s of
@@ -664,8 +711,10 @@ class ProductionOBDAdapter implements OBDAdapter {
       version: _atReply('ATI', await _sendAT('ATI', timeout: 1500)),
       protocol: _atReply('ATDP', await _sendAT('ATDP', timeout: 1500)),
     );
-    _log.event('Adapter "${info.version ?? '?'}", '
-        'protocol "${info.protocol ?? '?'}"');
+    _log.event(
+      'Adapter "${info.version ?? '?'}", '
+      'protocol "${info.protocol ?? '?'}"',
+    );
     return info;
   }
 
@@ -703,7 +752,7 @@ class ProductionOBDAdapter implements OBDAdapter {
   //   Fallback: first writable + first notifiable in any service
   // ──────────────────────────────────────────────────────────────────────────
 
-  static const _knownSvcIds   = ['fff0', 'ffe0', 'e7810a71', 'be781a71'];
+  static const _knownSvcIds = ['fff0', 'ffe0', 'e7810a71', 'be781a71'];
   static const _knownWriteIds = ['fff2', 'ffe1', 'bef8d6c9'];
   static const _knownNotifyIds = ['fff1', 'ffe1', 'bef8d6c9'];
 
@@ -717,7 +766,7 @@ class ProductionOBDAdapter implements OBDAdapter {
 
       for (final c in svc.characteristics) {
         final cId = c.uuid.str.toLowerCase();
-        final knownWrite  = _knownWriteIds.any(cId.contains);
+        final knownWrite = _knownWriteIds.any(cId.contains);
         final knownNotify = _knownNotifyIds.any(cId.contains);
 
         if (_writeChar == null &&
@@ -980,14 +1029,104 @@ class ProductionOBDAdapter implements OBDAdapter {
     return b.length >= 2 ? (b[0] * 256 + b[1]) / 1000.0 : null;
   }
 
+  @override
+  Future<double?> readBatteryVoltage() async {
+    if (!_connected) return null;
+    return await _adapterVoltage() ?? await _batteryVoltage();
+  }
+
+  @override
+  Future<ClearInfo> getClearInfo() async {
+    if (!_connected) return const ClearInfo();
+    // PIDs the support bitmaps rule out are not asked (each would cost a
+    // NO DATA); the first answering ECU wins, as for any engine PID.
+    Future<List<int>> read(String pid) async {
+      if (!_pidSupported(int.parse(pid.substring(2), radix: 16))) {
+        return const [];
+      }
+      return _bytes(await _sendAT(pid, timeout: 1500), '41${pid.substring(2)}');
+    }
+
+    int? one(List<int> b) => b.isNotEmpty ? b[0] : null;
+    int? two(List<int> b) => b.length >= 2 ? b[0] << 8 | b[1] : null;
+    return ClearInfo(
+      warmUps: one(await read('0130')),
+      distanceKm: two(await read('0131')),
+      milDistanceKm: two(await read('0121')),
+      minutes: two(await read('014E')),
+    );
+  }
+
+  @override
+  Future<List<ModuleProbe>?> probeBmwModules() async {
+    if (!_connected) return null;
+    List<ModuleProbe>? out;
+    await _withModules((request) async {
+      final found = <ModuleProbe>[];
+      for (final e in bmwDiagAddresses.entries) {
+        final replies = await request(ModuleAddress.bmw(e.key), '3E00');
+        if (replies == null) return; // the adapter cannot address modules
+        found.add(
+          ModuleProbe(
+            e.key,
+            e.value,
+            present: replies.any(DiscoveredModule.answersProbe),
+          ),
+        );
+      }
+      // Captured raw: the layout is only known once a real car shows it.
+      final table = await request(
+        ModuleAddress.bmw(0x10),
+        Uds.readDidRequest(0x2509),
+      );
+      _log.event(
+        'ZGW 22 2509 (routing table): '
+        '${table == null || table.isEmpty ? 'no answer' : table.join(' | ')}',
+      );
+      out = found;
+    });
+    return out;
+  }
+
+  @override
+  Future<Map<int, MisfireCount>> getMisfireCounts() async {
+    if (!_connected) return const {};
+    // Which misfire monitors exist: "46 A0" + a bitmap over A1–C0.
+    final mids = <int>{};
+    for (final (hex, _) in _messages(await _sendAT('06A0', timeout: 2000))) {
+      if (!hex.startsWith('46A0')) continue;
+      final b = _hexBytes(hex.substring(4));
+      if (b.length >= 4) mids.addAll(Mode06.supported(0xA0, b.sublist(0, 4)));
+    }
+    final records = <Mode06Record>[];
+    for (
+      var mid = Mode06.firstCylinderMid;
+      mid <= Mode06.lastCylinderMid;
+      mid++
+    ) {
+      if (!mids.contains(mid)) continue;
+      final id = mid.toRadixString(16).toUpperCase();
+      final reply = await _sendAT('06$id', timeout: 2000);
+      for (final (hex, _) in _messages(reply)) {
+        // Data after the 0x46: 9-byte records, each led by the OBDMID.
+        if (hex.startsWith('46$id')) {
+          records.addAll(Mode06.parse(_hexBytes(hex.substring(2))));
+        }
+      }
+    }
+    return Mode06.misfires(records);
+  }
+
   /// ELM327 "ATRV" → "12.4V". Clones that don't implement it answer "?";
   /// after two such replies (or timeouts) it is not asked again this
   /// connection ([_pidTimeouts] is cleared on connect).
   Future<double?> _adapterVoltage() async {
     if ((_pidTimeouts['ATRV'] ?? 0) >= 2) return null;
     final r = await _sendAT('ATRV', timeout: 1000);
-    final m = RegExp(r'(\d{1,2}(?:[.,]\d+)?)\s*V\b', caseSensitive: false)
-        .firstMatch(r);
+    final m = RegExp(
+      r'(\d{1,2}(?:[.,]\d+)?)\s*V\b',
+      caseSensitive: false,
+    ).firstMatch(r);
     final v = m == null ? null : double.tryParse(m[1]!.replaceAll(',', '.'));
     final ok = v != null && v > 0 && v < 30;
     _pidTimeouts['ATRV'] = ok ? 0 : (_pidTimeouts['ATRV'] ?? 0) + 1;
@@ -1076,7 +1215,9 @@ class ProductionOBDAdapter implements OBDAdapter {
     if (_pidAdvertised(0x14)) return null; // narrow-band sensor covers it
     final pid = _pidAdvertised(0x24)
         ? '0124'
-        : _pidAdvertised(0x34) ? '0134' : null;
+        : _pidAdvertised(0x34)
+        ? '0134'
+        : null;
     if (pid == null) return null;
     final b = _bytes(await _query(pid, timeout: 800), '41${pid.substring(2)}');
     return b.length >= 2 ? (b[0] * 256 + b[1]) / 32768.0 : null;
@@ -1153,10 +1294,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     // extras need an explicit bit): ~1 s on CAN, ~2–3 s on K-line, but up
     // to ~20 s if every PID times out. Ticks that fire while a poll is still
     // running are skipped (see [_polling]).
-    _pollingTimer = Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => _poll(),
-    );
+    _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) => _poll());
   }
 
   @override
@@ -1252,13 +1390,13 @@ class ProductionOBDAdapter implements OBDAdapter {
     // Real faults (airbag, sensor failures, etc.) often appear here before they
     // become "confirmed". Prefix with '~' so the UI can label them "Pending".
     final r07 = await _sendAT('07', timeout: 5000);
-    final pending = _parseDtcs(r07, header: '47')
-        .map((c) => '~$c')
-        .toList();
+    final pending = _parseDtcs(r07, header: '47').map((c) => '~$c').toList();
 
     // Merge: confirmed first, then pending codes not already in confirmed list.
     final confirmedSet = confirmed.toSet();
-    final uniquePending = pending.where((p) => !confirmedSet.contains(p.substring(1))).toList();
+    final uniquePending = pending
+        .where((p) => !confirmedSet.contains(p.substring(1)))
+        .toList();
     return [...confirmed, ...uniquePending];
   }
 
@@ -1305,7 +1443,10 @@ class ProductionOBDAdapter implements OBDAdapter {
     String? vin;
     await _withModules((request) async {
       const engine = ModuleAddress(0x7E0, 0x7E8);
-      for (final (ask, head) in const [('22F190', '62F190'), ('1A90', '5A90')]) {
+      for (final (ask, head) in const [
+        ('22F190', '62F190'),
+        ('1A90', '5A90'),
+      ]) {
         final payloads = await request(engine, ask);
         if (payloads == null) return; // the adapter cannot address it
         for (final p in payloads) {
@@ -1317,7 +1458,9 @@ class ProductionOBDAdapter implements OBDAdapter {
           final candidate = String.fromCharCodes(b.sublist(start, start + 17));
           if (_isValidVin(candidate)) {
             vin = candidate;
-            _log.event('VIN read from the engine with $ask (mode 09 gave none)');
+            _log.event(
+              'VIN read from the engine with $ask (mode 09 gave none)',
+            );
             return;
           }
         }
@@ -1370,11 +1513,49 @@ class ProductionOBDAdapter implements OBDAdapter {
 
   static final _vinAlphabet = RegExp(r'^[A-HJ-NPR-Z0-9]{17}$');
   static const _vinValues = {
-    'A': 1, 'B': 2, 'C': 3, 'D': 4, 'E': 5, 'F': 6, 'G': 7, 'H': 8,
-    'J': 1, 'K': 2, 'L': 3, 'M': 4, 'N': 5, 'P': 7, 'R': 9,
-    'S': 2, 'T': 3, 'U': 4, 'V': 5, 'W': 6, 'X': 7, 'Y': 8, 'Z': 9,
+    'A': 1,
+    'B': 2,
+    'C': 3,
+    'D': 4,
+    'E': 5,
+    'F': 6,
+    'G': 7,
+    'H': 8,
+    'J': 1,
+    'K': 2,
+    'L': 3,
+    'M': 4,
+    'N': 5,
+    'P': 7,
+    'R': 9,
+    'S': 2,
+    'T': 3,
+    'U': 4,
+    'V': 5,
+    'W': 6,
+    'X': 7,
+    'Y': 8,
+    'Z': 9,
   };
-  static const _vinWeights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+  static const _vinWeights = [
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+    10,
+    0,
+    9,
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+  ];
 
   /// 17 characters of the VIN alphabet (no I, O, Q). Where the position-9
   /// check digit is mandatory, it must also be correct:
@@ -1649,16 +1830,227 @@ class ProductionOBDAdapter implements OBDAdapter {
       if (line.length < idLength + 4) continue;
       if (!RegExp(r'^[0-9A-F]+$').hasMatch(line)) continue;
       final id = int.parse(line.substring(0, idLength), radix: 16);
-      final pci = int.parse(
-        line.substring(idLength, idLength + 2),
-        radix: 16,
-      );
+      final pci = int.parse(line.substring(idLength, idLength + 2), radix: 16);
       final n = pci & 0x0F;
       if (pci >> 4 != 0 || n == 0) continue;
       final data = line.substring(idLength + 2);
       if (data.length < n * 2) continue;
       yield (id, data.substring(0, n * 2));
     }
+  }
+
+  @override
+  Future<ModuleReport?> inspectModule(
+    VehicleProfile profile,
+    VehicleModule module,
+  ) async {
+    final primary = profile.modules[module];
+    if (primary == null || !_connected) return null;
+    final fb = profile.dtcFallback;
+    ModuleReport? report;
+
+    await _withModules(
+      (request) async {
+        // Its faults first: whatever answers that is the module, and an
+        // address that stays silent hands over to the next known one.
+        List<DtcRecord>? faults;
+        String? refusal;
+        ModuleAddress? at;
+        for (final a in [primary, ...?profile.alternates[module]]) {
+          final ask = fb != null && fb.primary ? fb.read : '1902FF';
+          final payloads = await request(a, ask);
+          if (payloads == null) return; // the adapter cannot address modules
+          if (payloads.isEmpty) continue;
+          at = a;
+          (faults, refusal) = await _readFaults(request, profile, a, payloads);
+          break;
+        }
+        if (at == null) {
+          report = ModuleReport(
+            module: module,
+            address: primary,
+            faultsRefusal: _moduleDetail(primary, const [], null, 0x19),
+          );
+          return;
+        }
+        final address = at;
+
+        final identity = <int, String>{};
+        for (final did in ModuleReport.identityLabels.keys) {
+          final payloads = await request(address, Uds.readDidRequest(did));
+          if (payloads == null) return;
+          final data = payloads.map((p) => Uds.didData(p, did)).nonNulls;
+          if (data.isEmpty) continue;
+          identity[did] =
+              DiscoveredModule.text(data.first) ??
+              data.first
+                  .map((b) => b.toRadixString(16).toUpperCase().padLeft(2, '0'))
+                  .join(' ');
+        }
+
+        // Every fault it is able to set: the list of the parts it watches.
+        List<DtcRecord>? monitored;
+        String? monitoredRefusal;
+        if (fb == null || !fb.primary) {
+          final payloads =
+              await _askOrExtended(request, address, '190A') ??
+              const <String>[];
+          monitored = payloads
+              .map(
+                (p) => Uds.parseDtcRecords(
+                  p,
+                  subFunction: 0x0A,
+                  raw: profile.rawDtcs,
+                  failureType: profile.failureTypeDtcs,
+                ),
+              )
+              .nonNulls
+              .firstOrNull;
+          if (monitored == null) {
+            final nrc = payloads
+                .map((p) => Uds.negativeCode(p, 0x19))
+                .nonNulls
+                .firstOrNull;
+            monitoredRefusal = _moduleDetail(address, payloads, nrc, 0x19);
+          }
+        }
+
+        // The conditions each stored fault was recorded under, raw.
+        final snapshots = <String, String>{};
+        for (final f in (faults ?? const <DtcRecord>[]).take(5)) {
+          final dtc = f.dtcHex;
+          if (dtc == null) continue;
+          final payloads = await _askOrExtended(
+            request,
+            address,
+            '1904${dtc}FF',
+          );
+          if (payloads == null) return;
+          final hit = payloads.where((p) => p.toUpperCase().startsWith('5904'));
+          if (hit.isNotEmpty) snapshots[f.code] = hit.first;
+        }
+
+        report = ModuleReport(
+          module: module,
+          address: address,
+          identity: identity,
+          faults: faults ?? const [],
+          faultsRefusal: refusal,
+          monitored: monitored,
+          monitoredRefusal: monitoredRefusal,
+          snapshots: snapshots,
+        );
+      },
+      openSession: profile.moduleSession,
+      capture: module.name,
+    );
+    return report;
+  }
+
+  /// Asks [address] a ReadDTCInformation [hex]; when the module refuses it
+  /// for now (any NRC but "not supported" / "out of range"), asks again
+  /// inside the extended session and closes that session afterwards.
+  ///
+  /// The deep check needs this beyond the fault list itself: a module that
+  /// keeps its faults behind the extended session usually keeps the parts
+  /// it watches and its snapshots there too, and asked in the default
+  /// session would read as not listing them at all.
+  Future<List<String>?> _askOrExtended(
+    Future<List<String>?> Function(ModuleAddress, String) request,
+    ModuleAddress address,
+    String hex,
+  ) async {
+    final first = await request(address, hex);
+    if (first == null) return null;
+    final nrc = first
+        .map((p) => Uds.negativeCode(p, 0x19))
+        .nonNulls
+        .firstOrNull;
+    if (nrc == null ||
+        nrc == Uds.nrcServiceNotSupported ||
+        nrc == Uds.nrcSubFunctionNotSupported ||
+        nrc == Uds.nrcRequestOutOfRange) {
+      return first;
+    }
+    final opened = await request(address, Uds.extendedSessionRequest) ?? [];
+    if (!opened.any(Uds.openedExtendedSession)) return first;
+    final again = await request(address, hex);
+    await request(address, Uds.defaultSessionRequest);
+    return again == null || again.isEmpty ? first : again;
+  }
+
+  /// Reads [address]'s faults from its first answer [payloads]: UDS
+  /// 19 02 FF with each record's status, or the maker's KWP read — with
+  /// the same fallbacks a module scan uses (another service, then an
+  /// extended session). Returns the records, or null and why.
+  Future<(List<DtcRecord>?, String?)> _readFaults(
+    Future<List<String>?> Function(ModuleAddress, String) request,
+    VehicleProfile profile,
+    ModuleAddress address,
+    List<String> payloads,
+  ) async {
+    final fb = profile.dtcFallback;
+    List<DtcRecord>? uds(List<String> ps) => ps
+        .map(
+          (p) => Uds.parseDtcRecords(
+            p,
+            subFunction: 0x02,
+            raw: profile.rawDtcs,
+            failureType: profile.failureTypeDtcs,
+          ),
+        )
+        .nonNulls
+        // Asked with mask FF, a module also lists parts whose self-test
+        // simply has not run yet: those are not faults.
+        .map(
+          (records) => [
+            for (final r in records)
+              if (r.faulty) r,
+          ],
+        )
+        .firstOrNull;
+    List<DtcRecord>? kwp(List<String> ps) {
+      final codes = ps.map(fb!.parse).nonNulls.firstOrNull;
+      if (codes == null) return null;
+      return [
+        for (final c in codes)
+          // KWP pending codes carry the scan's '~'; status 0x04 says so.
+          c.startsWith('~') ? DtcRecord(c.substring(1), 0x04) : DtcRecord(c),
+      ];
+    }
+
+    if (fb != null && fb.primary) {
+      final got = kwp(payloads);
+      if (got != null) return (got, null);
+      final nrc = payloads
+          .map((p) => Uds.negativeCode(p, fb.service))
+          .nonNulls
+          .firstOrNull;
+      return (null, _moduleDetail(address, payloads, nrc, fb.service));
+    }
+
+    final first = uds(payloads);
+    if (first != null) return (first, null);
+    final nrc = payloads
+        .map((p) => Uds.negativeCode(p, 0x19))
+        .nonNulls
+        .firstOrNull;
+    if ((nrc == Uds.nrcServiceNotSupported ||
+            nrc == Uds.nrcSubFunctionNotSupported) &&
+        fb != null) {
+      final again = await request(address, fb.read) ?? const [];
+      final got = kwp(again);
+      if (got != null) return (got, null);
+    } else if (nrc != null) {
+      final opened = await request(address, Uds.extendedSessionRequest) ?? [];
+      if (opened.any(Uds.openedExtendedSession)) {
+        final again = await request(address, '1902FF') ?? const [];
+        await request(address, Uds.defaultSessionRequest);
+        final got = uds(again);
+        if (got != null) return (got, null);
+      }
+    }
+    return (null, _moduleDetail(address, payloads, nrc, 0x19));
   }
 
   @override
@@ -1683,9 +2075,14 @@ class ProductionOBDAdapter implements OBDAdapter {
       Future<List<String>?> Function(ModuleAddress address, String hex) request,
     )
     body, {
+
     /// A DiagnosticSessionControl request to open before each one, for
     /// makers whose modules stay silent without it.
     String? openSession,
+
+    /// Names this session's raw capture in the log, so a deep check of one
+    /// module does not replace the scan's capture or another module's.
+    String? capture,
   }) async {
     if (!_connected) return;
     _moduleSession = true;
@@ -1702,7 +2099,11 @@ class ProductionOBDAdapter implements OBDAdapter {
         try {
           await _runModules(body, openSession);
         } finally {
-          _log.pinCapture('Module session (raw)');
+          _log.pinCapture(
+            capture == null
+                ? 'Module session (raw)'
+                : 'Module session (raw): $capture',
+          );
         }
       });
       _queue = session.then((_) {}, onError: (_) {});
@@ -2040,8 +2441,7 @@ class ProductionOBDAdapter implements OBDAdapter {
         ? address.requestHex
         : '${address.requestHex}/$ext';
     if (nrc != null) {
-      String hex2(int b) =>
-          b.toRadixString(16).toUpperCase().padLeft(2, '0');
+      String hex2(int b) => b.toRadixString(16).toUpperCase().padLeft(2, '0');
       return '$where → 7F ${hex2(service)} ${hex2(nrc)} '
           '${Uds.nrcName(nrc)}';
     }
@@ -2204,9 +2604,7 @@ class ProductionOBDAdapter implements OBDAdapter {
 
     // The module counted different bytes than we sent: try the other width.
     if (nrc == Uds.nrcWrongLength && write.alternate != null) {
-      _log.event(
-        'ID ${write.id.toRadixString(16)}: retrying the other width',
-      );
+      _log.event('ID ${write.id.toRadixString(16)}: retrying the other width');
       sent = await send(write.alternate!);
       if (sent == null) return null;
       (payloads, nrc) = sent;
@@ -2214,10 +2612,7 @@ class ProductionOBDAdapter implements OBDAdapter {
 
     // Refused for another reason: it may want an extended session.
     if (nrc != null && nrc != Uds.nrcWrongLength) {
-      final opened = await request(
-        write.address,
-        Uds.extendedSessionRequest,
-      );
+      final opened = await request(write.address, Uds.extendedSessionRequest);
       if (opened == null) return null;
       if (opened.any(Uds.openedExtendedSession)) {
         sent = await send(write.data);
@@ -2248,14 +2643,38 @@ class ProductionOBDAdapter implements OBDAdapter {
     // frame stored with the first confirmed DTC); strict CAN ECUs answer a
     // bare "020C" with NO DATA.
     final queries = <(String, String, String, int, String Function(List<int>))>[
-      ('020C00', '420C', 'RPM',         2, (b) => '${((b[0]*256+b[1])/4).toStringAsFixed(0)} rpm'),
-      ('020D00', '420D', 'Speed',        1, (b) => '${b[0]} km/h'),
-      ('020500', '4205', 'Coolant',      1, (b) => '${b[0]-40}°C'),
-      ('020400', '4204', 'Engine Load',  1, (b) => '${(b[0]*100/255).toStringAsFixed(1)}%'),
-      ('020F00', '420F', 'Air Temp',     1, (b) => '${b[0]-40}°C'),
-      ('021100', '4211', 'Throttle',     1, (b) => '${(b[0]*100/255).toStringAsFixed(1)}%'),
-      ('020600', '4206', 'Fuel Trim',    1, (b) => '${((b[0]/1.28)-100).toStringAsFixed(1)}%'),
-      ('020B00', '420B', 'MAP',          1, (b) => '${b[0]} kPa'),
+      (
+        '020C00',
+        '420C',
+        'RPM',
+        2,
+        (b) => '${((b[0] * 256 + b[1]) / 4).toStringAsFixed(0)} rpm',
+      ),
+      ('020D00', '420D', 'Speed', 1, (b) => '${b[0]} km/h'),
+      ('020500', '4205', 'Coolant', 1, (b) => '${b[0] - 40}°C'),
+      (
+        '020400',
+        '4204',
+        'Engine Load',
+        1,
+        (b) => '${(b[0] * 100 / 255).toStringAsFixed(1)}%',
+      ),
+      ('020F00', '420F', 'Air Temp', 1, (b) => '${b[0] - 40}°C'),
+      (
+        '021100',
+        '4211',
+        'Throttle',
+        1,
+        (b) => '${(b[0] * 100 / 255).toStringAsFixed(1)}%',
+      ),
+      (
+        '020600',
+        '4206',
+        'Fuel Trim',
+        1,
+        (b) => '${((b[0] / 1.28) - 100).toStringAsFixed(1)}%',
+      ),
+      ('020B00', '420B', 'MAP', 1, (b) => '${b[0]} kPa'),
     ];
 
     for (final q in queries) {
@@ -2304,8 +2723,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     // its bit 3 says nothing about the engine. Because C/D bits name
     // different monitors on spark and diesel engines, only ECUs of the same
     // ignition type are merged into C/D.
-    int supportedCount(List<int> e) =>
-        _popCount(e[1] & 0x07) + _popCount(e[2]);
+    int supportedCount(List<int> e) => _popCount(e[1] & 0x07) + _popCount(e[2]);
     var engine = ecus.first;
     for (final e in ecus) {
       if (supportedCount(e) > supportedCount(engine)) engine = e;
@@ -2330,29 +2748,43 @@ class ProductionOBDAdapter implements OBDAdapter {
 
     void add(String name, int supByte, int supBit, int incByte, int incBit) {
       final sup = (supByte >> supBit) & 1 == 1;
-      monitors.add(ReadinessMonitor(
-        name: name,
-        status: !sup
-            ? MonitorStatus.notApplicable
-            : (incByte >> incBit) & 1 == 1
-                ? MonitorStatus.notReady
-                : MonitorStatus.ready,
-      ));
+      monitors.add(
+        ReadinessMonitor(
+          name: name,
+          status: !sup
+              ? MonitorStatus.notApplicable
+              : (incByte >> incBit) & 1 == 1
+              ? MonitorStatus.notReady
+              : MonitorStatus.ready,
+        ),
+      );
     }
 
     // Continuous monitors — byte B.
-    add('Misfire',          contSup, 0, contInc, 0);
-    add('Fuel System',      contSup, 1, contInc, 1);
-    add('Components',       contSup, 2, contInc, 2);
+    add('Misfire', contSup, 0, contInc, 0);
+    add('Fuel System', contSup, 1, contInc, 1);
+    add('Components', contSup, 2, contInc, 2);
     // Non-continuous monitors — bytes C / D. The bits mean different
     // monitors on spark- and compression-ignition engines; null = reserved.
     const spark = [
-      'Catalyst', 'Heated Catalyst', 'Evap System', 'Secondary Air',
-      'A/C System', 'O2 Sensor', 'O2 Sensor Heater', 'EGR / VVT',
+      'Catalyst',
+      'Heated Catalyst',
+      'Evap System',
+      'Secondary Air',
+      'A/C System',
+      'O2 Sensor',
+      'O2 Sensor Heater',
+      'EGR / VVT',
     ];
     const compression = [
-      'NMHC Catalyst', 'NOx / SCR', null, 'Boost Pressure',
-      null, 'Exhaust Gas Sensor', 'PM Filter', 'EGR / VVT',
+      'NMHC Catalyst',
+      'NOx / SCR',
+      null,
+      'Boost Pressure',
+      null,
+      'Exhaust Gas Sensor',
+      'PM Filter',
+      'EGR / VVT',
     ];
     final names = diesel ? compression : spark;
     for (var bit = 0; bit < 8; bit++) {
@@ -2512,7 +2944,8 @@ class ProductionOBDAdapter implements OBDAdapter {
         // declared length is only padding); a shorter group would otherwise
         // swallow and truncate another ECU's codes.
         final candidates = open.where((g) => g.frames % 16 == index);
-        var group = candidates.where((g) => g.fits(data)).firstOrNull ??
+        var group =
+            candidates.where((g) => g.fits(data)).firstOrNull ??
             candidates.firstOrNull;
         if (group == null) {
           if (index != 0) continue; // orphan consecutive frame
@@ -2543,7 +2976,13 @@ class ProductionOBDAdapter implements OBDAdapter {
   List<String> _parseDtcs(String response, {String header = '43'}) {
     // Ignore ELM327 error responses.
     final flat = response.replaceAll(RegExp(r'\s'), '').toUpperCase();
-    const errorTokens = ['NODATA', 'UNABLETOCONNECT', 'CANERROR', 'STOPPED', 'ERROR'];
+    const errorTokens = [
+      'NODATA',
+      'UNABLETOCONNECT',
+      'CANERROR',
+      'STOPPED',
+      'ERROR',
+    ];
     if (errorTokens.any(flat.contains)) return [];
 
     final hdr = header.toUpperCase();
@@ -2575,8 +3014,9 @@ class ProductionOBDAdapter implements OBDAdapter {
 
         final prefix = ['P', 'C', 'B', 'U'][(b1 >> 6) & 3];
         // Use hex formatting: P0300 → "0300", not decimal 768 → "0768".
-        final num = (b1 & 0x3F).toRadixString(16).padLeft(2, '0').toUpperCase() +
-                    b2.toRadixString(16).padLeft(2, '0').toUpperCase();
+        final num =
+            (b1 & 0x3F).toRadixString(16).padLeft(2, '0').toUpperCase() +
+            b2.toRadixString(16).padLeft(2, '0').toUpperCase();
         final code = '$prefix$num';
         if (!dtcs.contains(code)) dtcs.add(code);
       }

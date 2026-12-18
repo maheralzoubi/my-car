@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'engine_checks.dart';
 import 'obd_adapter.dart';
 import 'obd_log.dart';
 import 'obd_modules.dart';
@@ -125,6 +126,7 @@ class OBDService {
   Future<bool> initialize(BluetoothDevice device) async {
     _initialized = false;
     _lastDevice = device;
+    _lastVin = null; // possibly another car
     _lastError = null;
     _adapterInfo = null;
     _currentData = const OBDLiveData();
@@ -247,8 +249,73 @@ class OBDService {
   /// Vehicle Identification Number (mode 09 PID 02).
   Future<String?> getVin() async {
     if (!_initialized) return null;
-    return _withPollingPaused<String?>(_adapter.getVin, null);
+    final vin = await _withPollingPaused<String?>(_adapter.getVin, null);
+    if (vin != null) _lastVin = vin;
+    return vin;
   }
+
+  String? _lastVin;
+
+  /// One battery-voltage reading (see [OBDAdapter.readBatteryVoltage]).
+  Future<double?> readBatteryVoltage() async {
+    if (!_initialized) return null;
+    return _withPollingPaused<double?>(_adapter.readBatteryVoltage, null);
+  }
+
+  /// How long ago the codes were cleared (see [ClearInfo]).
+  Future<ClearInfo> getClearInfo() async {
+    if (!_initialized) return const ClearInfo();
+    return _withPollingPaused(_adapter.getClearInfo, const ClearInfo());
+  }
+
+  /// Which BMW modules this car has ([OBDAdapter.probeBmwModules]); null
+  /// when the adapter cannot address single modules.
+  Future<List<ModuleProbe>?> probeBmwModules() async {
+    if (!_initialized) return null;
+    final found = await _withPollingPaused<List<ModuleProbe>?>(
+      _adapter.probeBmwModules,
+      null,
+    );
+    OBDLog.instance.pin('BMW modules', [
+      if (found == null) 'the adapter cannot address single modules',
+      for (final m in found ?? const <ModuleProbe>[])
+        '${m.addressHex} ${m.name}: ${m.present ? 'answers' : 'no answer'}',
+    ]);
+    return found;
+  }
+
+  /// Per-cylinder misfire counters (service 06); empty when unsupported.
+  Future<Map<int, MisfireCount>> getMisfireCounts() async {
+    if (!_initialized) return const {};
+    return _withPollingPaused(
+      _adapter.getMisfireCounts,
+      const <int, MisfireCount>{},
+    );
+  }
+
+  /// [count] battery readings, one every [interval], with live polling
+  /// held off throughout — for catching the dip while the engine cranks,
+  /// or averaging a steady value. Stops early if the link drops (a weak
+  /// battery can brown out the adapter while cranking).
+  Future<List<double>> sampleBatteryVoltage({
+    required int count,
+    Duration interval = const Duration(milliseconds: 100),
+  }) async {
+    if (!_initialized) return const [];
+    return _withPollingPaused<List<double>>(() async {
+      final out = <double>[];
+      for (var i = 0; i < count && _initialized; i++) {
+        final v = await _adapter.readBatteryVoltage();
+        if (v != null) out.add(v);
+        await Future<void>.delayed(interval);
+      }
+      return out;
+    }, const <double>[]);
+  }
+
+  /// The VIN [getVin] last read on this connection, without asking the car
+  /// again; null before that or when the car gives none.
+  String? get lastVin => _lastVin;
 
   // ── Which maker ─────────────────────────────────────────────────────────
 
@@ -327,6 +394,38 @@ class OBDService {
             '${r.wasRead ? ' (${r.dtcs.length} codes)' : ''}',
     ]);
     return results;
+  }
+
+  /// Everything one module says about itself ([OBDAdapter.inspectModule]),
+  /// for the car with this [vin] (or the maker the driver chose). Pins a
+  /// summary in the log. Null when the maker has no address for [module].
+  Future<ModuleReport?> inspectModule(
+    String? vin,
+    VehicleModule module,
+  ) async {
+    // One entry per module: the airbag's check on BMW also reads the
+    // crash sensor, and that must not overwrite the airbag's entry.
+    final title = 'Module deep check: ${module.name}';
+    if (!_initialized) return null;
+    final profile = profileFor(vin);
+    if (profile == null || !profile.modules.containsKey(module)) {
+      OBDLog.instance.pin(title, [
+        'skipped: no ${module.name} address for this maker',
+      ]);
+      return null;
+    }
+    final report = await _withPollingPaused<ModuleReport?>(
+      () => _adapter.inspectModule(profile, module),
+      null,
+    );
+    OBDLog.instance.pin(title, [
+      'profile ${profile.id}, ${module.name}',
+      if (report == null)
+        'the adapter could not address modules'
+      else
+        ...report.toText().split('\n'),
+    ]);
+    return report;
   }
 
   /// Sweeps the car for diagnostic modules ([OBDAdapter.discoverModules])

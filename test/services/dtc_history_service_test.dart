@@ -208,4 +208,92 @@ void main() {
       expect(svc.entries, isEmpty);
     });
   });
+
+  // ── Loading before writing ─────────────────────────────────────────────────
+
+  group('record before any load', () {
+    test('keeps the history already saved on disk', () async {
+      // As at app start: something on disk, nothing loaded yet (the codes
+      // screen records a scan without the history screen ever opening).
+      SharedPreferences.setMockInitialValues({
+        _key: jsonEncode([
+          _entryJson(DateTime(2026, 1, 1), 1000, ['P0420']),
+        ]),
+      });
+      svc.resetForTest();
+
+      await svc.record(codes: ['P0171'], mileageKm: 1200);
+
+      final prefs = await SharedPreferences.getInstance();
+      final stored = jsonDecode(prefs.getString(_key)!) as List;
+      expect(stored, hasLength(2));
+      expect(stored.last['codes'], ['P0420']);
+    });
+  });
+
+  // ── Cleared codes ──────────────────────────────────────────────────────────
+
+  group('cleared codes', () {
+    test('a code that was never cleared has no clearedAt', () async {
+      expect(svc.clearedAt('P0420'), isNull);
+    });
+
+    test('remembers when each code was cleared, pending prefix ignored',
+        () async {
+      final before = DateTime.now();
+      await svc.recordCleared(['P0420', '~P0171']);
+      expect(svc.clearedAt('P0420'), isNotNull);
+      expect(svc.clearedAt('P0420')!.isBefore(before), isFalse);
+      expect(svc.clearedAt('P0171'), isNotNull);
+      expect(svc.clearedAt('~P0171'), isNotNull);
+      expect(svc.clearedAt('p0420'), isNotNull);
+      expect(svc.clearedAt('P0300'), isNull);
+    });
+
+    test('survives an app restart', () async {
+      await svc.recordCleared(['B0001']);
+      final at = svc.clearedAt('B0001');
+      svc.resetForTest();
+      expect(svc.clearedAt('B0001'), isNull); // memory is gone…
+      await svc.ensureLoaded();
+      expect(svc.clearedAt('B0001'), at); // …disk still has it
+    });
+
+    test('a later clear moves the time forward', () async {
+      await svc.recordCleared(['P0420']);
+      final first = svc.clearedAt('P0420')!;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await svc.recordCleared(['P0420']);
+      expect(svc.clearedAt('P0420')!.isAfter(first), isTrue);
+    });
+
+    test('keeps the 100 most recent codes', () async {
+      for (var i = 0; i < 105; i++) {
+        await svc.recordCleared(['P${(0x100 + i).toRadixString(16)}']);
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final stored =
+          jsonDecode(prefs.getString('dtc_cleared_v1')!) as Map<String, dynamic>;
+      expect(stored, hasLength(100));
+      expect(svc.clearedAt('P100'), isNull); // the oldest went first
+      expect(svc.clearedAt('P168'), isNotNull);
+    });
+
+    test('unreadable stored data is ignored, not fatal', () async {
+      SharedPreferences.setMockInitialValues({
+        'dtc_cleared_v1': '{"P0420": "not a date", "P0171": 5',
+      });
+      svc.resetForTest();
+      await svc.ensureLoaded();
+      expect(svc.clearedAt('P0420'), isNull);
+    });
+
+    test('clearHistory forgets cleared codes too', () async {
+      await svc.recordCleared(['P0420']);
+      await svc.clearHistory();
+      expect(svc.clearedAt('P0420'), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('dtc_cleared_v1'), isFalse);
+    });
+  });
 }

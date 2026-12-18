@@ -8,6 +8,7 @@ import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
+import '../findCarScreen/find_car_screen.dart';
 
 /// Smart key: lock / unlock, engine and quick actions.
 ///
@@ -205,6 +206,22 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
           ?result.detail,
         ].join('\n\n'),
       },
+    );
+  }
+
+  /// Find Car opens the map, whatever the car: where it is comes from the
+  /// phone, not the car. Flashing and honking is offered there when this
+  /// car can be asked to.
+  void _openFindCar() {
+    final canSignal =
+        OBDService.instance.isInitialized &&
+        _actions.contains(CarAction.findCar);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FindCarScreen(
+          onSignal: canSignal ? () => _runAction(CarAction.findCar) : null,
+        ),
+      ),
     );
   }
 
@@ -580,14 +597,18 @@ class _SmartKeyScreenState extends State<SmartKeyScreen>
         // Service jobs (registering a new battery) live with maintenance,
         // not among the comfort controls.
         .where((a) => a.isComfort)
-        .toSet();
+        .toSet()
+      // Find Car is a map first, so every car gets it.
+      ..add(CarAction.findCar);
     final tiles = <Widget>[
       for (final action in CarAction.values)
         if (offered.contains(action))
           _buildQuickAction(
             _actionIcons[action]!,
             context.tr('action_${action.name}'),
-            () => _runAction(action),
+            action == CarAction.findCar
+                ? _openFindCar
+                : () => _runAction(action),
           ),
       _buildQuickAction(
         Icons.ac_unit_rounded,

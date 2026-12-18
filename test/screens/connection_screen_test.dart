@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/localization/app_localizations.dart';
 import 'package:mycar/core/services/obd_service.dart';
@@ -40,6 +41,8 @@ void main() {
   late FakeOBDAdapter fake;
 
   setUp(() {
+    // The maker choice (loadChosenProfile) lives in SharedPreferences.
+    SharedPreferences.setMockInitialValues({});
     fake = FakeOBDAdapter();
     OBDService.setTestAdapter(fake);
   });
@@ -405,6 +408,8 @@ void main() {
       final button = find.text('Discover modules');
       await tester.ensureVisible(button);
       await tester.tap(button);
+      // The VIN is read first (is it a BMW?), then the dialog opens.
+      await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Look for this car\'s modules?'), findsOneWidget);
     }
@@ -464,6 +469,53 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(copied, '7A0 → 7A8 · 7E00 · name "ABS"');
       expect(find.textContaining('Send it to us'), findsOneWidget);
+    });
+
+    testWidgets('on a BMW: a quick check of its known modules instead of '
+        'the sweep', (tester) async {
+      fake
+        ..vinToReturn = 'WBA6A0C50ED000001'
+        ..bmwProbeToReturn = const [
+          ModuleProbe(0x01, 'ACSM', present: true),
+          ModuleProbe(0x18, 'EGS', present: false),
+        ];
+      await OBDService.instance.initialize(device());
+      await openConnected(tester);
+      final button = find.text('Discover modules');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      // No 3-minute sweep, no confirmation for it.
+      expect(fake.discoveryRuns, 0);
+      expect(find.text('Look for this car\'s modules?'), findsNothing);
+      expect(find.text('Modules in this BMW'), findsOneWidget);
+      expect(find.text('ACSM — airbags'), findsOneWidget);
+      expect(find.text('EGS — gearbox'), findsOneWidget);
+      expect(find.text('Answers'), findsOneWidget);
+      expect(find.text('No answer'), findsOneWidget);
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.tap(find.text('Copy'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(copied, '01 ACSM: answers\n18 EGS: no answer');
     });
 
     testWidgets('Stop ends the sweep', (tester) async {

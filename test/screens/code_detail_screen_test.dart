@@ -4,11 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/constants/app_routes.dart';
+import 'package:mycar/core/services/dtc_advice.dart';
 import 'package:mycar/core/services/dtc_repository.dart';
 import 'package:mycar/core/services/obd_service.dart';
 import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/code_detail_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/diagnostic_codes_screen.dart';
+import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/dtc_code_info.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/solution_screen.dart';
 
 import '../helpers/fake_obd_adapter.dart';
@@ -449,10 +451,18 @@ void main() {
           findsOneWidget,
         );
         expect(find.text(tr('solution', locale)), findsOneWidget);
+        expect(find.text(tr('dtc_advice_match_exact', locale)), findsOneWidget);
+        expect(find.text(tr('dtc_advice_drive_title', locale)), findsOneWidget);
+        expect(find.text(tr('dtc_urgency_soon', locale)), findsOneWidget);
+        final advice = DtcAdvice.lookup('P0300')!;
+        expect(find.text(advice.causes.first.of(lang)), findsOneWidget);
+        expect(find.text(advice.note!.of(lang)), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text(tr('dtc_advice_disclaimer', locale)),
+          200,
+        );
         expect(
-          find.text(
-            tr('solution_coming_soon', locale).replaceAll('{code}', 'P0300'),
-          ),
+          find.text(tr('dtc_clearing_afterRepair', locale)),
           findsOneWidget,
         );
         if (lang == 'ar') expect(englishLeaks(tester), isEmpty);
@@ -462,5 +472,68 @@ void main() {
         expect(find.text(launcherText), findsOneWidget);
       });
     }
+
+    for (final locale in [en, ar]) {
+      final lang = locale.languageCode;
+      testWidgets('[$lang] every code family renders on a small phone', (
+        tester,
+      ) async {
+        // One code per kind of advice: exact, family, general, the
+        // manufacturer notice, a "stop" verdict and an airbag code.
+        for (final c in [
+          'P0457', 'P0304', 'P0217', 'P0016', 'C0035', 'B0001', //
+          'U0100', 'U0300', 'P0A80', 'P1234', 'C1201', 'B1000',
+        ]) {
+          await pumpScreen(
+            tester,
+            SolutionScreen(code: _code(code: c)),
+            locale: locale,
+            size: smallPhone,
+          );
+          expectNoException(tester);
+          final advice = DtcAdvice.lookup(c)!;
+          expect(
+            find.text(tr('dtc_advice_match_${advice.match.name}', locale)),
+            findsOneWidget,
+            reason: c,
+          );
+          expect(
+            find.text(tr('dtc_advice_manufacturer', locale)),
+            DtcCodeInfo(c).isManufacturerSpecific
+                ? findsOneWidget
+                : findsNothing,
+            reason: c,
+          );
+          expect(
+            find.text(tr('dtc_urgency_${advice.urgency.name}', locale)),
+            findsOneWidget,
+            reason: c,
+          );
+          if (lang == 'ar') {
+            expect(
+              englishLeaks(
+                tester,
+                allow: {'MAF', 'PCV', 'VANOS', 'VVT', 'EGR', 'BMW'},
+              ),
+              isEmpty,
+              reason: c,
+            );
+          }
+        }
+      });
+    }
+
+    testWidgets('a malformed code says no advice is available', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        SolutionScreen(code: _code(code: 'XYZ')),
+        size: smallPhone,
+      );
+      expectNoException(tester);
+      expect(find.text(tr('dtc_advice_none')), findsOneWidget);
+      expect(find.text(tr('dtc_advice_drive_title')), findsNothing);
+    });
   });
 }

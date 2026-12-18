@@ -144,14 +144,12 @@ class AlertService {
       rearm: d.rpm != null && d.rpm! <= 6000,
     );
 
-    _check(
-      id: 'knock_retard',
-      condition: d.timingAdvanceDeg != null && d.timingAdvanceDeg! < -8,
-      title: '⚡ Knock Detected!',
-      message: 'Timing retarded to ${d.timingAdvanceDeg?.toStringAsFixed(1)}° — Possible bad fuel',
-      severity: AlertSeverity.warning,
-      rearm: d.timingAdvanceDeg != null && d.timingAdvanceDeg! >= -5,
-    );
+    // No knock / "bad fuel" alert. PID 0E is the ECU's commanded spark
+    // timing, and it goes well below zero on healthy engines — catalyst
+    // heating after a cold start, torque cut during gear shifts, traction
+    // control, overrun. Nothing generic OBD reports can tell those apart
+    // from knock retard, let alone prove the fuel is bad, so any alert built
+    // on it would be a guess shown to the driver as a fact.
 
     _check(
       id: 'low_fuel',

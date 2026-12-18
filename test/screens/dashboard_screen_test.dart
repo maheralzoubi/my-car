@@ -789,6 +789,55 @@ void main() {
         await unmount(tester);
       });
 
+      testWidgets('[$lang] BMW: a fault in the crash sensor (ICM) lights the '
+          'airbag lamp, and clearing the lamp clears both modules',
+          (tester) async {
+        final bmw = FakeOBDAdapter()
+          ..vinToReturn = 'WBA6A0C50ED000001'
+          ..clearModuleResult = const CommandResult(CommandStatus.done)
+          ..moduleResults = const [
+            // The ACSM itself is clean…
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+            // …the fault sits in the ICM's central crash sensor.
+            ModuleScanResult(VehicleModule.crashSensor, ModuleScanStatus.read, [
+              '931C20',
+            ]),
+          ];
+        addTearDown(bmw.dispose);
+        await mountConnected(tester, locale: locale, adapter: bmw);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(lit(tester, 'airbag', locale), isTrue);
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('airbag', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('931C20'), findsWidgets);
+
+        final clear = find.ancestor(
+          of: find.text(tr('clear_module', locale)),
+          matching: find.byType(KitButton),
+        );
+        tester.widget<KitButton>(clear).onPressed!();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(
+          find.widgetWithText(TextButton, tr('clear_module', locale)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(bmw.clearedModules,
+            [VehicleModule.airbag, VehicleModule.crashSensor]);
+        await tester.pump(const Duration(seconds: 9));
+        await unmount(tester);
+      });
+
       testWidgets('[$lang] a maker without a profile is not scanned and keeps '
           'the "N/A" lamps', (tester) async {
         final changan = FakeOBDAdapter()
@@ -804,6 +853,83 @@ void main() {
           find.byKey(const ValueKey('dash_lamp_na_airbag')),
           findsOneWidget,
         );
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] tapping the airbag lamp opens its deep check, '
+          'even when the lamp is OK', (tester) async {
+        final toyota = FakeOBDAdapter()
+          ..vinToReturn = 'JTDKN3DU0A0123456'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+          ]
+          ..reportToReturn = const ModuleReport(
+            module: VehicleModule.airbag,
+            address: ModuleAddress(0x780, 0x788),
+          );
+        addTearDown(toyota.dispose);
+        await mountConnected(tester, locale: locale, adapter: toyota);
+        await tester.pump(const Duration(seconds: 1));
+        expect(lamp(tester, 'airbag', locale).state, LampState.ok);
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('airbag', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(
+          find.text(
+            tr('deep_title', locale).replaceAll('{module}', tr('airbag', locale)),
+          ),
+          findsOneWidget,
+        );
+        expect(toyota.inspected, [VehicleModule.airbag]);
+        await tester.pump(const Duration(seconds: 1));
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] on a BMW the airbag deep check also reads the '
+          'central crash sensor (ICM)', (tester) async {
+        final bmw = FakeOBDAdapter()
+          ..vinToReturn = 'WBA6A0C50ED000001'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+            ModuleScanResult(VehicleModule.crashSensor, ModuleScanStatus.read),
+          ]
+          ..reportToReturn = const ModuleReport(
+            module: VehicleModule.airbag,
+            address: ModuleAddress.bmw(0x01),
+          );
+        addTearDown(bmw.dispose);
+        await mountConnected(tester, locale: locale, adapter: bmw);
+        await tester.pump(const Duration(seconds: 1));
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('airbag', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(bmw.inspected, [
+          VehicleModule.airbag,
+          VehicleModule.crashSensor,
+        ]);
+        await tester.pump(const Duration(seconds: 1));
         await unmount(tester);
       });
 

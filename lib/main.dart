@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'app/app.dart';
 import 'core/app_services.dart';
 import 'core/services/alert_service.dart';
+import 'core/services/car_location_service.dart';
+import 'core/services/obd_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,6 +23,12 @@ void main() {
     }),
   );
   AppServices.instance.start();
+
+  // Remember where the car is: the phone's position while the adapter is
+  // linked, kept when the link ends (Smart Key → Find Car).
+  final carLocation = CarLocationService.instance;
+  unawaited(carLocation.load());
+  carLocation.follow(OBDService.instance.connectionStateStream);
 
   runApp(const App());
 }

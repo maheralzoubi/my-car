@@ -8,13 +8,17 @@ import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
 import 'dtc_code_info.dart';
+import 'freeze_frame_info.dart';
 
 class CodeDetailScreen extends StatefulWidget {
   const CodeDetailScreen({super.key, required this.code});
 
   /// Route arguments: `code`, `title`, `description`, `system`, `severity`
   /// (+ optional `title_ar`, `description_ar`, `system_ar`) and `pending`
-  /// (true for a mode-07 code the ECU has not confirmed yet).
+  /// (true for a mode-07 code the ECU has not confirmed yet), and when
+  /// known `cleared_at` (ISO time the code was last cleared — it came back
+  /// since) and `freeze_frame` (the adapter's mode-02 readings, English
+  /// keys).
   final Map<String, dynamic> code;
 
   @override
@@ -60,6 +64,18 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
 
   /// null when the caller did not say (e.g. opened from a lookup).
   bool? get _isPending => widget.code['pending'] as bool?;
+
+  /// When the code was last cleared, if it came back since.
+  DateTime? get _clearedAt {
+    final raw = widget.code['cleared_at'];
+    return raw is String ? DateTime.tryParse(raw) : null;
+  }
+
+  Map<String, String> get _freezeFrame {
+    final raw = widget.code['freeze_frame'];
+    if (raw is! Map) return const {};
+    return {for (final e in raw.entries) '${e.key}': '${e.value}'};
+  }
 
   String get _title => _field('title') ?? '—';
 
@@ -135,6 +151,10 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
                       _buildCodeCard(),
                       SizedBox(height: 22.h),
                       _buildDetailsSection(),
+                      if (_freezeFrame.isNotEmpty) ...[
+                        SizedBox(height: 22.h),
+                        _buildFreezeFrame(),
+                      ],
                       SizedBox(height: 22.h),
                       _buildNextSteps(),
                       SizedBox(height: 24.h),
@@ -271,6 +291,19 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
             .toUpperCase(),
         valueColor: getSeverityColor(),
       ),
+      if (_clearedAt != null)
+        _detailRow(
+          Icons.replay_rounded,
+          KitTone.crit,
+          context.tr('dtc_returned_label'),
+          context
+              .tr('dtc_returned_value')
+              .replaceAll(
+                '{date}',
+                MaterialLocalizations.of(context).formatMediumDate(_clearedAt!),
+              ),
+          valueColor: KitTone.crit.color,
+        ),
       if (pending != null)
         _detailRow(
           pending ? Icons.hourglass_top_rounded : Icons.push_pin_outlined,
@@ -359,8 +392,81 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
     );
   }
 
+  /// The readings stored when the fault was set, and what they say about
+  /// the moment it happened (engine cold, idling, at highway speed…).
+  Widget _buildFreezeFrame() {
+    final frame = _freezeFrame;
+    final hints = freezeFrameHints(frame);
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle(context.tr('ff_section_title')),
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr('ff_section_sub'),
+                style: AppTextStyles.caption.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              SizedBox(height: 10.h),
+              Wrap(
+                spacing: 6.w,
+                runSpacing: 6.h,
+                children: [
+                  for (final e in frame.entries)
+                    KitChip(
+                      '${freezeFrameLabel(e.key, context.tr)}  '
+                      '${freezeFrameLtr(freezeFrameValue(e.value, context.tr), rtl)}',
+                    ),
+                ],
+              ),
+              for (final h in hints) ...[
+                SizedBox(height: 10.h),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(top: 2.h),
+                      child: Icon(
+                        Icons.lightbulb_outline_rounded,
+                        size: 18.r,
+                        color: AppColors.accentCyan,
+                      ),
+                    ),
+                    SizedBox(width: 10.w),
+                    Expanded(
+                      child: Text(
+                        context.tr(h),
+                        style: AppTextStyles.label.copyWith(
+                          fontSize: 14.sp,
+                          fontWeight: FontWeight.w400,
+                          height: 1.5,
+                          color: AppColors.textLight,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static bool _warnStep(String key) =>
+      key == 'dtc_step_stop' || key == 'dtc_step_returned';
+
   Widget _buildNextSteps() {
-    final steps = _info.nextStepKeys(isPending: _isPending ?? false);
+    final steps = _info.nextStepKeys(
+      isPending: _isPending ?? false,
+      returned: _clearedAt != null,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -379,11 +485,11 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
                       Padding(
                         padding: EdgeInsets.only(top: 2.h),
                         child: Icon(
-                          steps[i] == 'dtc_step_stop'
+                          _warnStep(steps[i])
                               ? Icons.warning_amber_rounded
                               : Icons.check_circle_outline_rounded,
                           size: 18.r,
-                          color: steps[i] == 'dtc_step_stop'
+                          color: _warnStep(steps[i])
                               ? KitTone.warn.color
                               : AppColors.accentCyan,
                         ),
@@ -396,7 +502,7 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
                             fontSize: 14.sp,
                             fontWeight: FontWeight.w400,
                             height: 1.5,
-                            color: steps[i] == 'dtc_step_stop'
+                            color: _warnStep(steps[i])
                                 ? KitTone.warn.color
                                 : AppColors.textLight,
                           ),

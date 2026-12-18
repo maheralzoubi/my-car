@@ -130,6 +130,46 @@ class AppLocalizations {
           'The car did not give its VIN, so its maker is unknown. Tap to choose it — the airbag, ABS and lock need it.',
       'maker_chosen': 'Maker: {maker} (chosen by you). Tap to change.',
       'maker_pick_title': 'Which maker is this car?',
+      'deep_check': 'Deep check',
+      'deep_title': '{module} — deep check',
+      'deep_reading': 'Reading everything this module holds…',
+      'deep_refresh': 'Read again',
+      'deep_copied': 'Report copied.',
+      'deep_unavailable':
+          'This module cannot be read on this car: its maker has no address for it, or the adapter is not connected.',
+      'deep_no_answer': 'The module did not answer.',
+      'deep_faults_active': '{n} fault(s), active now',
+      'deep_faults_stored': '{n} stored fault(s), not active now',
+      'deep_all_clear': 'No faults stored',
+      'deep_address': 'Address',
+      'deep_identity': 'Module identity',
+      'deep_id_system': 'System',
+      'deep_id_part': 'Part number',
+      'deep_id_hardware': 'Hardware number',
+      'deep_id_software': 'Software version',
+      'deep_id_supplier': 'Supplier',
+      'deep_id_serial': 'Serial number',
+      'deep_id_vin': 'VIN stored in the module',
+      'deep_faults': 'Faults',
+      'deep_faults_unread': 'The fault list could not be read.',
+      'deep_no_faults': 'None stored.',
+      'deep_active_now': 'Active now',
+      'deep_lamp_on': 'Turns the lamp on',
+      'deep_stored': 'Stored',
+      'deep_pending': 'Pending',
+      'deep_monitored': 'Parts it watches',
+      'deep_monitored_count': 'This module checks {n} part(s):',
+      'deep_monitored_unsupported':
+          'This module does not list the parts it watches. Its faults above are still complete.',
+      'deep_not_tested': 'not checked since the last clear',
+      'deep_snapshots': 'When each fault was recorded',
+      'deep_snapshots_hint':
+          'Conditions the module saved with each fault, raw — the layout is the maker\'s.',
+      'deep_extra_crashSensor': 'Central crash sensor (ICM)',
+      'deep_extra_crashSensor_hint':
+          'On BMW the central crash sensor sits in the ICM and keeps airbag faults of its own. A lit airbag lamp can come from here even when the airbag module above is clean.',
+      'deep_note':
+          'Read-only. Live readings of each sensor are maker-specific and not shown; nothing here can test, fire or reset any part.',
       'discover_title': 'Look for this car\'s modules?',
       'discover_body':
           'For cars whose module addresses are not known yet (Changan, Geely, Chery…). The app asks every diagnostic address whether a module is there, with a request that changes nothing, then asks each one its name. It takes about three minutes.\n\nBefore you start: car parked, engine off, ignition on, doors unlocked. You can stop at any time.',
@@ -395,7 +435,9 @@ class AppLocalizations {
       'failed_read_codes': 'Failed to read codes',
       'clear_codes_content':
           'This will erase all fault codes and reset the MIL lamp. '
-          'Emissions readiness monitors will also reset.',
+          'Emissions readiness monitors will also reset, so the car will '
+          'not pass an emissions check until it has been driven for a few '
+          'days.',
 
       // Dashboard screen
       'graph': 'Graph',
@@ -585,7 +627,6 @@ class AppLocalizations {
       'dtc_filter_empty_sub': 'Choose another filter to see the other codes.',
       'clear_codes_action': 'Clear codes',
       'share_code': 'Share code',
-      'solution_hint': 'Until then, use the general next steps on the code details screen.',
 
       // Diagnostic report (shared text export)
       'report_title': 'VEHICLE DIAGNOSTIC REPORT',
@@ -631,8 +672,235 @@ class AppLocalizations {
       'related_codes': 'Related Codes',
       'solution': 'Solution',
       'solution_details': 'Solution details',
-      'solution_coming_soon':
-          'Step-by-step repair instructions, recommended parts and guides for {code} are coming soon.',
+      'dtc_advice_match_exact': 'Advice for this exact code',
+      'dtc_advice_match_family': 'Advice for this group of codes',
+      'dtc_advice_match_general': 'General advice for this type of code',
+      'dtc_advice_manufacturer':
+          'This code\'s meaning depends on the car maker, so the advice here is general. Confirm it with a dealer-level scan tool.',
+      'dtc_advice_drive_title': 'Can I keep driving?',
+      'dtc_urgency_stop': 'No — stop driving',
+      'dtc_urgency_stop_sub':
+          'Driving on risks serious damage or your safety. Drive only gently to the nearest workshop, or call for help.',
+      'dtc_urgency_soon': 'Yes, carefully',
+      'dtc_urgency_soon_sub':
+          'Drive gently and have it checked within a few days.',
+      'dtc_urgency_ok': 'Yes',
+      'dtc_urgency_ok_sub': 'It is safe to drive. Fix it when convenient.',
+      'dtc_urgency_depends': 'Depends on the symptoms',
+      'dtc_urgency_depends_sub':
+          'If the car drives normally, drive gently to a workshop. Stop if it overheats, loses power, or the brakes or steering feel wrong.',
+      'dtc_advice_causes': 'Likely causes',
+      'dtc_advice_checks': 'What you can check yourself',
+      'dtc_advice_fix_title': 'Who can fix it?',
+      'dtc_fixer_owner': 'You can usually fix this yourself.',
+      'dtc_fixer_either':
+          'A handy owner can often fix this; otherwise any workshop can.',
+      'dtc_fixer_workshop': 'This needs a workshop.',
+      'dtc_advice_clear_title': 'Clearing the code',
+      'dtc_clearing_afterRepair':
+          'Clear it only after the repair. If the cause is still there, the code comes back.',
+      'dtc_clearing_selfClears':
+          'Once it is fixed, the light goes off by itself after a few drives. Clearing it now only hides it.',
+      'dtc_clearing_mustClear':
+          'After the repair this code stays stored until it is cleared: use "Clear these codes" under Warning Lights on the home screen.',
+      'dtc_clearing_clearToTest':
+          'Often a one-off after a battery change or jump start: clear it and scan again. If it does not come back, it is gone.',
+      'dtc_advice_disclaimer':
+          'Guidance based on the code, not a diagnosis of your car. A workshop test confirms the cause.',
+      'dtc_advice_none': 'No advice is available for this code.',
+      'pp_open': 'Pre-purchase check',
+      'pp_vin': 'VIN',
+      'pp_open_sub': 'Hidden faults, cleared codes, airbag, ABS — before you buy',
+      'eh_open_sub': 'Misfires per cylinder and a fuel-mixture test',
+      'pp_title': 'Pre-purchase check',
+      'pp_intro':
+          'For a car you are thinking of buying: reads the fault codes in the engine and every module the app can reach, checks whether the codes were cleared just before the sale, and looks at readiness, misfires and the battery. Takes about a minute with the ignition on.',
+      'pp_disclaimer':
+          'An OBD check only sees what the car\'s computers report. It cannot see mechanical wear, accident repairs or rust: have a workshop inspect the car too.',
+      'pp_start': 'Start the check',
+      'pp_running': 'Checking the car…',
+      'pp_step_vin': 'Identifying the car',
+      'pp_step_codes': 'Engine fault codes',
+      'pp_step_readiness': 'Emission self-tests',
+      'pp_step_cleared': 'When the codes were last cleared',
+      'pp_step_modules': 'Airbag, ABS and other modules',
+      'pp_step_misfires': 'Misfire counters',
+      'pp_step_battery': 'Battery',
+      'pp_level_ok': 'No problems reported',
+      'pp_level_warn': 'Some things to look into',
+      'pp_level_crit': 'Serious findings — check before buying',
+      'pp_findings': 'Findings',
+      'pp_f_ok':
+          'The car\'s computers report no faults, and nothing suggests they were cleared recently.',
+      'pp_f_cleared':
+          'The codes were cleared only {km} km / {n} engine warm-ups ago. A fault may have been hidden for the sale — ask why, or check again after a few days of driving.',
+      'pp_f_mil': 'The check-engine light is on.',
+      'pp_f_codes': 'Engine fault codes stored: {codes}.',
+      'pp_f_module': '{module}: fault codes {codes}.',
+      'pp_f_pending': 'Faults detected but not yet confirmed: {codes}.',
+      'pp_f_misfire': 'Cylinder {n} is misfiring.',
+      'pp_f_not_ready':
+          'Several emission self-tests have not completed, although the codes were not cleared recently — the battery may have been disconnected.',
+      'pp_f_battery': 'The battery reads low ({v} V).',
+      'pp_sec_engine': 'Engine',
+      'pp_sec_modules': 'Other modules',
+      'pp_sec_readiness': 'Emission self-tests',
+      'pp_sec_battery': 'Battery',
+      'pp_none_reported': 'Not reported by this car.',
+      'pp_mod_clean': 'no faults',
+      'pp_mod_no_reply': 'did not answer',
+      'pp_mod_refused': 'refused the request',
+      'pp_module_abs': 'ABS / stability',
+      'pp_module_airbag': 'Airbags',
+      'pp_module_steering': 'Steering',
+      'pp_module_body': 'Body electronics',
+      'pp_module_cluster': 'Instrument cluster',
+      'pp_module_transmission': 'Gearbox',
+      'pp_module_crashSensor': 'Crash sensor',
+      'pp_share_pdf': 'Share as PDF',
+      'pp_again': 'Check again',
+      'pp_pdf_failed': 'Could not create the PDF.',
+      'eh_open': 'Engine health',
+      'eh_title': 'Engine health',
+      'eh_read': 'Read',
+      'eh_read_again': 'Read again',
+      'eh_misfire_title': 'Misfires per cylinder',
+      'eh_misfire_body':
+          'The engine computer counts misfires in each cylinder long before it sets a fault code. Best read after a normal drive.',
+      'eh_misfire_unsupported':
+          'This car does not report misfire counters (OBD Mode 06).',
+      'eh_misfire_none': 'No misfires counted in any cylinder.',
+      'eh_misfire_worst':
+          'Cylinder {n} is misfiring. Check its spark plug and ignition coil — swapping the coil with a neighbouring cylinder shows whether the coil is at fault.',
+      'eh_cylinder': 'Cylinder {n}',
+      'eh_misfire_counts': 'last drive {recent} · average {avg}',
+      'eh_trim_title': 'Fuel mixture test',
+      'eh_trim_body':
+          'How hard the engine computer is correcting the fuel mixture. Beyond ±10 % something is off; when it happens tells what.',
+      'eh_trim_idle': '1. Warm engine idling, car parked.',
+      'eh_trim_raised':
+          '2. Hold the engine at about 2,500 rpm, car parked, for 10 seconds.',
+      'eh_trim_start': 'Measure (10 seconds)',
+      'eh_trim_sampling': 'Measuring…',
+      'eh_trim_bank': 'Bank {n}: {v}',
+      'eh_trim_few_idle':
+          'Not enough readings at idle. Let the engine idle and measure again.',
+      'eh_trim_few_raised':
+          'Not enough readings around 2,500 rpm. Hold the revs steady and measure again.',
+      'eh_trim_normal': 'The fuel mixture is fine.',
+      'eh_trim_vacuumLeak':
+          'Lean at idle but fine at higher revs: unmetered air is getting in — a vacuum leak (a cracked hose, the intake gasket or the crankcase vent valve).',
+      'eh_trim_leanOverall':
+          'Lean at idle and at higher revs: not enough fuel (weak pump, clogged filter) or an air-flow sensor that reads low.',
+      'eh_trim_lean_idle_only':
+          'Lean at idle. Do step 2: if it is fine at 2,500 rpm it is a vacuum leak, if not it is fuel delivery or the air-flow sensor.',
+      'eh_trim_rich':
+          'The mixture is rich: a leaking injector, too much fuel pressure or a dirty air-flow sensor.',
+      'eh_trim_oneBank':
+          'Only bank {bank} is off: something on that side of the engine — an intake leak, an injector or its oxygen sensor.',
+      'eh_trim_unknown': 'This car did not report its fuel trims.',
+      'bmw_probe_running': 'Checking this BMW\'s modules…',
+      'bmw_probe_title': 'Modules in this BMW',
+      'bmw_probe_hint':
+          'Each module address was asked whether something is there (nothing is changed). "No answer" means not fitted on this car, or not reachable. The gateway\'s own routing table was saved in the diagnostic log.',
+      'bmw_probe_unsupported': 'This adapter cannot address single modules.',
+      'bmw_probe_present': 'Answers',
+      'bmw_probe_absent': 'No answer',
+      'bmw_mod_00': 'junction box',
+      'bmw_mod_01': 'airbags',
+      'bmw_mod_02': 'steering column',
+      'bmw_mod_10': 'central gateway',
+      'bmw_mod_12': 'engine',
+      'bmw_mod_18': 'gearbox',
+      'bmw_mod_1C': 'chassis / crash sensor',
+      'bmw_mod_20': 'tyre pressure',
+      'bmw_mod_29': 'ABS / stability',
+      'bmw_mod_30': 'power steering',
+      'bmw_mod_40': 'keys and locks',
+      'bmw_mod_60': 'instrument cluster',
+      'bmw_mod_63': 'head unit',
+      'bmw_mod_72': 'lights and windows',
+      'bmw_mod_78': 'climate',
+      'clr_since_km': '{n} km',
+      'clr_since_warmups': '{n} engine warm-ups',
+      'clr_last': 'Codes last cleared: {since} ago',
+      'clr_mil_km': 'Driven {n} km with the check-engine light on.',
+      'clr_recent_title': 'Codes were cleared recently',
+      'clr_recent_body':
+          'Only {since} since the codes were last cleared, so a fault may not have shown up again yet. Common just before a car is sold — or after the battery was disconnected.',
+      'batt_open': 'Test battery & alternator',
+      'batt_title': 'Battery & alternator test',
+      'batt_intro':
+          'Three quick readings at the OBD port. For the truest first reading, the car should have been switched off for at least an hour.',
+      'batt_step1_title': '1. Engine off',
+      'batt_step1_body':
+          'Switch the ignition on without starting the engine, with the lights and A/C off.',
+      'batt_step2_title': '2. Starting',
+      'batt_step2_body':
+          'Tap the button, then start the engine within a few seconds. The app watches how far the voltage drops while the starter turns.',
+      'batt_step3_title': '3. Engine running',
+      'batt_step3_body':
+          'With the engine idling, switch on the headlights and the A/C fan so the alternator has to charge, then measure.',
+      'batt_measure': 'Measure',
+      'batt_measuring': 'Measuring…',
+      'batt_start_measure': 'Measure, then start the engine',
+      'batt_lowest': 'Lowest while starting: {v}',
+      'batt_no_crank':
+          'No start was seen. Tap again and start the engine within a few seconds.',
+      'batt_no_reading': 'The adapter gave no voltage reading.',
+      'batt_unit_v': 'V',
+      'batt_grade_good': 'Good',
+      'batt_grade_fair': 'Borderline',
+      'batt_grade_bad': 'Weak',
+      'batt_charge_ok': 'Charging',
+      'batt_charge_low': 'Low',
+      'batt_charge_none': 'Not charging',
+      'batt_charge_high': 'Too high',
+      'batt_charge_low_sub':
+          'Cars with smart charging (BMW and many newer cars) can sit this low when the battery is full. Switch on more loads and measure again.',
+      'batt_result': 'Result',
+      'batt_restart': 'Test again',
+      'batt_sum_ok': 'The battery and alternator look healthy.',
+      'batt_sum_watch':
+          'Nothing failed, but some readings are borderline. Test again in a few weeks.',
+      'batt_sum_battery':
+          'The battery looks weak. Have it load-tested; if it is replaced, some cars (BMW among them) need the new battery registered.',
+      'batt_sum_alternator':
+          'The alternator does not seem to be charging. Have it and its drive belt checked soon: the car runs only until the battery is flat.',
+      'batt_sum_overcharge':
+          'The charging voltage is too high, which can damage the battery and electronics. Have the voltage regulator checked.',
+      'insp_title': 'Ready for an emissions check?',
+      'insp_ready': 'Ready',
+      'insp_ready_sub_all': 'Every self-test the car runs is complete.',
+      'insp_ready_sub_one':
+          'One self-test is still incomplete ({name}); most checks allow one.',
+      'insp_not_ready': 'Not ready yet',
+      'insp_not_ready_sub':
+          '{n} self-tests are incomplete: {names}. Drive normally for a few days — town driving plus a steady highway drive of about 20 minutes — without clearing codes or disconnecting the battery.',
+      'insp_mil': 'Would fail',
+      'insp_mil_sub':
+          'The check-engine light is on. Fix the fault first: clearing the code also resets the self-tests, so the car still would not pass.',
+      'insp_caveat':
+          'Based on the usual OBD inspection rule; your inspection centre may apply its own.',
+      'dtc_advice_maker_causes': 'Common on {maker} cars',
+      'dtc_advice_causes_any': 'Other likely causes (any car)',
+      'dtc_returned_chip': 'Came back after clearing',
+      'dtc_returned_label': 'After clearing',
+      'dtc_returned_value': 'Came back after it was cleared on {date}',
+      'dtc_step_returned':
+          'This code came back after it was cleared, so its cause is still there. Clearing it again will not help: it needs a repair.',
+      'ff_section_title': 'When the fault happened',
+      'ff_section_sub':
+          'Readings the engine computer saved when it stored a fault — usually the first confirmed one.',
+      'ff_hint_cold':
+          'The engine was still cold. Faults set at cold start often point to a sensor, a vacuum leak or the thermostat.',
+      'ff_hint_hot':
+          'The engine was very hot. Check the coolant level and the radiator fan.',
+      'ff_hint_idle': 'The car was standing still with the engine idling.',
+      'ff_hint_highway': 'The car was at highway speed.',
+      'ff_hint_driving': 'The car was being driven.',
+      'ff_hint_high_load':
+          'The engine was working hard (high load), e.g. accelerating or climbing.',
       'diagnostic_code_fallback': 'Diagnostic Code',
 
       // History screen (extras)
@@ -789,7 +1057,7 @@ class AppLocalizations {
       'dashcam_enable_hint': 'Enable to start recording',
       'quick_actions': 'Quick Actions',
       'climate': 'Climate',
-      'splash_tagline': 'PROFESSIONAL DIAGNOSTICS',
+      'splash_tagline': 'DRIVE WITH CONFIDENCE',
       'splash_initializing': 'INITIALIZING SYSTEM...',
       // Diagnostic code detail / report (fix agent 5)
       'dtc_no_description': 'No description available for this code',
@@ -928,6 +1196,87 @@ class AppLocalizations {
       'smart_key_finding': 'Flashing the hazards and sounding the horn…',
       'smart_key_found': 'The car should be flashing and beeping now.',
       'smart_key_lock_unknown': 'Lock state unknown',
+      'ai_title': 'AI Mechanic',
+      'ai_car_unknown': 'Car not identified',
+      'ai_pending': 'pending',
+      'ai_kickoff':
+          'Explain my car\'s trouble codes simply: what each one means, how '
+          'urgent it is, and what I should do now.',
+      'ai_kickoff_no_codes':
+          'My car has no stored trouble codes. Is there anything I should '
+          'still check?',
+      'ai_bubble_codes': '{n} codes from the last scan',
+      'ai_title_pp': 'Buying advice',
+      'ai_photo_light': 'Photograph a warning light',
+      'ai_photo_attach': 'Attach a photo',
+      'ai_photo_camera': 'Take a photo',
+      'ai_photo_gallery': 'Choose from gallery',
+      'ai_photo_ready': 'Photo ready. Add a question, or just send it.',
+      'ai_photo_remove': 'Remove the photo',
+      'ai_photo_default':
+          'What is this warning light, how serious is it, and what should I do?',
+      'ai_photo_label': 'Your photo',
+      'ai_photo_failed':
+          'Could not open the camera or gallery. Check the app\'s camera and '
+          'photo permissions in Settings.',
+      'ai_photo_unsupported':
+          'This photo format cannot be read. Take a new photo with the camera.',
+      'ai_open_pp': 'Ask AI about this car',
+      'ai_kickoff_pp':
+          'I am thinking of buying this car. From this check: what should '
+          'worry me, what should I ask the seller or have a workshop confirm, '
+          'and does anything justify a lower price?',
+      'ai_suggest_pp_walk': 'Should I walk away?',
+      'ai_suggest_pp_price': 'How much lower should I offer?',
+      'ai_suggest_pp_seller': 'What should I ask the seller?',
+      'ai_suggest_pp_workshop': 'What should a workshop check before I pay?',
+      'ai_intro':
+          'Ask me anything about your car: a warning light, a strange noise, '
+          'or what service it needs. To have your fault codes explained, scan '
+          'the car first.',
+      'ai_scan_now': 'Scan my car',
+      'ai_suggest_light': 'A warning light came on',
+      'ai_suggest_noise': 'My car makes a strange noise',
+      'ai_suggest_service': 'What service does my car need?',
+      'ai_disclaimer':
+          'AI guidance from your codes and VIN — it cannot see the car. '
+          'Confirm with a workshop before replacing parts.',
+      'ai_thinking': 'Reading your codes…',
+      'ai_input_hint': 'Ask about your car…',
+      'ai_send': 'Send',
+      'ai_suggest_drive': 'Can I still drive it?',
+      'ai_suggest_cost': 'Roughly how much will it cost?',
+      'ai_suggest_diy': 'Can I fix it myself?',
+      'ai_suggest_workshop': 'What should I tell the workshop?',
+      'ai_chat_full': 'This conversation is full. Go back and open it again to start a new one.',
+      'ai_error_notConfigured': 'The AI mechanic is not available yet. The offline advice for each code still works.',
+      'ai_error_rateLimited': 'You have asked a lot in the last hour. Try again a little later.',
+      'ai_error_refused': 'The assistant could not answer that. Try asking it another way.',
+      'ai_error_signedOut': 'Your session has expired. Sign in again to use the AI mechanic.',
+      'ai_error_offline': 'No internet connection. Check your connection and try again.',
+      'ai_error_cutShort': 'The answer was cut off. Try again.',
+      'ai_error_unavailable': 'The AI mechanic did not answer. Try again in a moment.',
+      'find_car_title': 'Find Car',
+      'find_car_parked': 'Your car is here',
+      'find_car_seen_at': 'Last seen {when}',
+      'find_car_with_you': 'Your car is with you',
+      'find_car_with_you_body':
+          'The adapter is connected, so the car is where your phone is. '
+          'Its spot is saved when you walk away.',
+      'find_car_locating': 'Finding your location…',
+      'find_car_locating_body':
+          'The adapter is connected — the car is where you are.',
+      'find_car_need_location':
+          'Allow location access so the app can save where you park.',
+      'find_car_none': 'No location saved yet',
+      'find_car_none_body':
+          'Connect the adapter while you are in the car. The app saves '
+          'where the car is and keeps the spot when you leave it.',
+      'find_car_directions': 'Walk to the car',
+      'find_car_signal': 'Flash & honk',
+      'find_car_centre': 'Show the car',
+      'find_car_no_maps': 'Could not open a maps app.',
+      'today': 'Today',
       'smart_key_door_open': 'A door is not locked',
       // Dead-tap / fake-success fixes (agent 7)
       'profile_save_failed': 'Could not save your changes on this device. Please try again.',
@@ -1073,6 +1422,46 @@ class AppLocalizations {
           'السيارة لم تعطِ رقم الشاصي (VIN)، فلا نعرف ماركتها. اضغط لاختيارها — الإيرباغ والـ ABS والقفل تحتاجها.',
       'maker_chosen': 'الماركة: {maker} (اخترتها أنت). اضغط للتغيير.',
       'maker_pick_title': 'ما ماركة هذه السيارة؟',
+      'deep_check': 'فحص عميق',
+      'deep_title': '{module} — فحص عميق',
+      'deep_reading': 'جارٍ قراءة كل ما تحفظه هذه الوحدة…',
+      'deep_refresh': 'إعادة القراءة',
+      'deep_copied': 'تم نسخ التقرير.',
+      'deep_unavailable':
+          'لا يمكن قراءة هذه الوحدة في هذه السيارة: لا يوجد لها عنوان عند هذه الماركة، أو الجهاز غير متصل.',
+      'deep_no_answer': 'الوحدة لم تجب.',
+      'deep_faults_active': '{n} عطل، نشط الآن',
+      'deep_faults_stored': '{n} عطل محفوظ، غير نشط الآن',
+      'deep_all_clear': 'لا توجد أعطال محفوظة',
+      'deep_address': 'العنوان',
+      'deep_identity': 'هوية الوحدة',
+      'deep_id_system': 'النظام',
+      'deep_id_part': 'رقم القطعة',
+      'deep_id_hardware': 'رقم العتاد',
+      'deep_id_software': 'إصدار البرنامج',
+      'deep_id_supplier': 'الشركة المصنّعة',
+      'deep_id_serial': 'الرقم التسلسلي',
+      'deep_id_vin': 'رقم الشاصي المخزّن في الوحدة',
+      'deep_faults': 'الأعطال',
+      'deep_faults_unread': 'تعذّرت قراءة قائمة الأعطال.',
+      'deep_no_faults': 'لا يوجد.',
+      'deep_active_now': 'نشط الآن',
+      'deep_lamp_on': 'يشغّل اللمبة',
+      'deep_stored': 'محفوظ',
+      'deep_pending': 'مبدئي',
+      'deep_monitored': 'القطع التي تراقبها',
+      'deep_monitored_count': 'هذه الوحدة تفحص {n} قطعة:',
+      'deep_monitored_unsupported':
+          'هذه الوحدة لا تعرض قائمة القطع التي تراقبها. أعطالها أعلاه كاملة مع ذلك.',
+      'deep_not_tested': 'لم تُفحص منذ آخر مسح',
+      'deep_snapshots': 'متى سُجّل كل عطل',
+      'deep_snapshots_hint':
+          'الظروف التي حفظتها الوحدة مع كل عطل، خامًا — ترتيبها خاص بالشركة المصنّعة.',
+      'deep_extra_crashSensor': 'حساس الصدمات المركزي (ICM)',
+      'deep_extra_crashSensor_hint':
+          'في BMW يوجد حساس الصدمات المركزي داخل وحدة ICM، ويحفظ أعطالاً للإيرباق خاصة به. قد تشتعل لمبة الإيرباق بسببه حتى لو كانت وحدة الإيرباق في الأعلى سليمة.',
+      'deep_note':
+          'قراءة فقط. القراءات الحيّة لكل حساس خاصة بكل شركة ولا تظهر هنا، ولا شيء هنا يختبر أو يشغّل أو يعيد ضبط أي قطعة.',
       'discover_title': 'البحث عن وحدات هذه السيارة؟',
       'discover_body':
           'للسيارات التي لا تُعرف عناوين وحداتها بعد (شانجان، جيلي، شيري…). يسأل التطبيق كل عنوان تشخيص هل فيه وحدة، بطلب لا يغيّر شيئًا، ثم يسأل كل وحدة عن اسمها. يستغرق نحو ثلاث دقائق.\n\nقبل البدء: السيارة متوقفة، المحرك مطفأ، والتشغيل (الإشعال) على وضع ON، والأبواب غير مقفلة. تقدر توقف البحث في أي وقت.',
@@ -1336,7 +1725,8 @@ class AppLocalizations {
       'failed_read_codes': 'فشل في قراءة الأكواد',
       'clear_codes_content':
           'سيؤدي هذا إلى مسح جميع أكواد الأعطال وإعادة تعيين مصباح MIL. '
-          'ستتم إعادة تعيين مراقبات جاهزية الانبعاثات أيضاً.',
+          'ستتم إعادة تعيين مراقبات جاهزية الانبعاثات أيضاً، فلن تجتاز '
+          'السيارة فحص الانبعاثات حتى تُقاد عدة أيام.',
 
       // Dashboard screen
       'graph': 'رسم بياني',
@@ -1526,7 +1916,6 @@ class AppLocalizations {
       'dtc_filter_empty_sub': 'اختر تصنيفًا آخر لعرض بقية الأكواد.',
       'clear_codes_action': 'مسح الأكواد',
       'share_code': 'مشاركة الرمز',
-      'solution_hint': 'حتى ذلك الحين، اتبع الخطوات العامة في شاشة تفاصيل الرمز.',
 
       // Diagnostic report (shared text export)
       'report_title': 'تقرير تشخيص المركبة',
@@ -1571,8 +1960,234 @@ class AppLocalizations {
       'related_codes': 'رموز ذات صلة',
       'solution': 'الحل',
       'solution_details': 'تفاصيل الحل',
-      'solution_coming_soon':
-          'ستتوفر قريبًا تعليمات إصلاح مفصّلة خطوة بخطوة وقطع الغيار الموصى بها وأدلة خاصة بالرمز {code}.',
+      'dtc_advice_match_exact': 'إرشادات خاصة بهذا الرمز',
+      'dtc_advice_match_family': 'إرشادات لمجموعة الرموز التي ينتمي إليها',
+      'dtc_advice_match_general': 'إرشادات عامة لهذا النوع من الرموز',
+      'dtc_advice_manufacturer':
+          'معنى هذا الرمز يختلف حسب الشركة المصنّعة، لذا الإرشادات هنا عامة. تأكد منه بجهاز فحص الوكالة.',
+      'dtc_advice_drive_title': 'هل أستطيع مواصلة القيادة؟',
+      'dtc_urgency_stop': 'لا — توقف عن القيادة',
+      'dtc_urgency_stop_sub':
+          'الاستمرار قد يسبب ضرراً كبيراً أو يعرّض سلامتك للخطر. قُد بهدوء إلى أقرب ورشة فقط، أو اطلب المساعدة.',
+      'dtc_urgency_soon': 'نعم، بحذر',
+      'dtc_urgency_soon_sub': 'قُد بهدوء وافحصها خلال أيام قليلة.',
+      'dtc_urgency_ok': 'نعم',
+      'dtc_urgency_ok_sub': 'القيادة آمنة. أصلحها في الوقت المناسب لك.',
+      'dtc_urgency_depends': 'يعتمد على الأعراض',
+      'dtc_urgency_depends_sub':
+          'إذا كانت السيارة تسير بشكل طبيعي، قُد بهدوء إلى ورشة. توقف إذا ارتفعت الحرارة أو فقد المحرك قوته أو شعرت بخلل في المكابح أو التوجيه.',
+      'dtc_advice_causes': 'الأسباب المحتملة',
+      'dtc_advice_checks': 'ما تستطيع فحصه بنفسك',
+      'dtc_advice_fix_title': 'من يصلحها؟',
+      'dtc_fixer_owner': 'غالباً تستطيع إصلاحها بنفسك.',
+      'dtc_fixer_either':
+          'يستطيع صاحب الخبرة البسيطة إصلاحها غالباً، وإلا فأي ورشة.',
+      'dtc_fixer_workshop': 'تحتاج إلى ورشة.',
+      'dtc_advice_clear_title': 'مسح الرمز',
+      'dtc_clearing_afterRepair':
+          'امسحه بعد الإصلاح فقط. إذا بقي السبب سيعود الرمز.',
+      'dtc_clearing_selfClears':
+          'بعد الإصلاح ينطفئ المصباح وحده بعد عدة مشاوير. مسحه الآن يخفيه فقط.',
+      'dtc_clearing_mustClear':
+          'بعد الإصلاح يبقى هذا الرمز مخزّناً حتى يُمسح: استخدم «مسح هذه الأكواد» تحت أضواء التحذير في الشاشة الرئيسية.',
+      'dtc_clearing_clearToTest':
+          'غالباً يظهر مرة واحدة بعد تغيير البطارية أو اشتراكها: امسحه وأعد الفحص. إذا لم يرجع فقد انتهى.',
+      'dtc_advice_disclaimer':
+          'إرشادات مبنية على الرمز وليست تشخيصاً لسيارتك. فحص الورشة هو ما يؤكد السبب.',
+      'dtc_advice_none': 'لا تتوفر إرشادات لهذا الرمز.',
+      'pp_open': 'فحص قبل الشراء',
+      'pp_vin': 'رقم الشاصي',
+      'pp_open_sub': 'أعطال مخفية، أعطال ممسوحة، الإيرباق، ABS — قبل أن تشتري',
+      'eh_open_sub': 'التقطيع في كل أسطوانة واختبار خليط الوقود',
+      'pp_title': 'فحص قبل الشراء',
+      'pp_intro':
+          'لسيارة تفكر في شرائها: يقرأ أكواد الأعطال في المحرك وكل وحدة يصل إليها التطبيق، ويتحقق هل مُسحت الأعطال قبل البيع مباشرة، ويفحص الجاهزية والتقطيع والبطارية. يستغرق حوالي دقيقة والإشعال على وضع ON.',
+      'pp_disclaimer':
+          'فحص OBD يرى فقط ما تبلّغ عنه كمبيوترات السيارة. لا يرى التآكل الميكانيكي أو إصلاحات الحوادث أو الصدأ: افحص السيارة في ورشة أيضاً.',
+      'pp_start': 'ابدأ الفحص',
+      'pp_running': 'جارٍ فحص السيارة…',
+      'pp_step_vin': 'التعرّف على السيارة',
+      'pp_step_codes': 'أكواد أعطال المحرك',
+      'pp_step_readiness': 'الاختبارات الذاتية للانبعاثات',
+      'pp_step_cleared': 'متى مُسحت الأعطال آخر مرة',
+      'pp_step_modules': 'الإيرباق والـ ABS والوحدات الأخرى',
+      'pp_step_misfires': 'عدّادات التقطيع',
+      'pp_step_battery': 'البطارية',
+      'pp_level_ok': 'لا توجد مشاكل مُبلّغ عنها',
+      'pp_level_warn': 'أشياء تستحق الفحص',
+      'pp_level_crit': 'ملاحظات خطيرة — افحصها قبل الشراء',
+      'pp_findings': 'الملاحظات',
+      'pp_f_ok':
+          'كمبيوترات السيارة لا تبلّغ عن أي عطل، ولا يوجد ما يدل على مسح الأعطال مؤخراً.',
+      'pp_f_cleared':
+          'مُسحت الأعطال قبل {km} كم / {n} مرة تسخين للمحرك فقط. قد يكون عطلٌ أُخفي من أجل البيع — اسأل عن السبب، أو أعد الفحص بعد أيام من القيادة.',
+      'pp_f_mil': 'مصباح فحص المحرك مضاء.',
+      'pp_f_codes': 'أكواد أعطال مخزّنة في المحرك: {codes}.',
+      'pp_f_module': '{module}: أكواد أعطال {codes}.',
+      'pp_f_pending': 'أعطال اكتُشفت ولم تتأكد بعد: {codes}.',
+      'pp_f_misfire': 'الأسطوانة {n} فيها تقطيع.',
+      'pp_f_not_ready':
+          'عدة اختبارات ذاتية للانبعاثات لم تكتمل مع أن الأعطال لم تُمسح مؤخراً — ربما فُصلت البطارية.',
+      'pp_f_battery': 'جهد البطارية منخفض ({v} فولت).',
+      'pp_sec_engine': 'المحرك',
+      'pp_sec_modules': 'الوحدات الأخرى',
+      'pp_sec_readiness': 'الاختبارات الذاتية للانبعاثات',
+      'pp_sec_battery': 'البطارية',
+      'pp_none_reported': 'لا تبلّغ عنه هذه السيارة.',
+      'pp_mod_clean': 'لا أعطال',
+      'pp_mod_no_reply': 'لم ترد',
+      'pp_mod_refused': 'رفضت الطلب',
+      'pp_module_abs': 'منع انغلاق المكابح والثبات',
+      'pp_module_airbag': 'الوسائد الهوائية',
+      'pp_module_steering': 'التوجيه',
+      'pp_module_body': 'كهرباء الهيكل',
+      'pp_module_cluster': 'لوحة العدادات',
+      'pp_module_transmission': 'ناقل الحركة',
+      'pp_module_crashSensor': 'حساس الصدمة',
+      'pp_share_pdf': 'مشاركة كملف PDF',
+      'pp_again': 'أعد الفحص',
+      'pp_pdf_failed': 'تعذّر إنشاء ملف PDF.',
+      'eh_open': 'صحة المحرك',
+      'eh_title': 'صحة المحرك',
+      'eh_read': 'اقرأ',
+      'eh_read_again': 'اقرأ مرة أخرى',
+      'eh_misfire_title': 'التقطيع في كل أسطوانة',
+      'eh_misfire_body':
+          'كمبيوتر المحرك يعدّ حالات التقطيع في كل أسطوانة قبل تسجيل رمز العطل بفترة طويلة. الأفضل قراءتها بعد مشوار عادي.',
+      'eh_misfire_unsupported':
+          'هذه السيارة لا تعطي عدّادات التقطيع (OBD Mode 06).',
+      'eh_misfire_none': 'لا يوجد تقطيع في أي أسطوانة.',
+      'eh_misfire_worst':
+          'الأسطوانة {n} فيها تقطيع. افحص البوجي والكويل الخاصة بها — تبديل الكويل مع أسطوانة مجاورة يوضح إن كان الكويل هو السبب.',
+      'eh_cylinder': 'الأسطوانة {n}',
+      'eh_misfire_counts': 'آخر مشوار: {recent} · المتوسط: {avg}',
+      'eh_trim_title': 'اختبار خليط الوقود',
+      'eh_trim_body':
+          'كم يصحّح كمبيوتر المحرك خليط الوقود. أكثر من ±10٪ يعني وجود خلل، ومتى يحدث يوضح السبب.',
+      'eh_trim_idle': '1. المحرك ساخن على الخمول والسيارة واقفة.',
+      'eh_trim_raised':
+          '2. ثبّت المحرك على حوالي 2,500 دورة والسيارة واقفة لمدة 10 ثوانٍ.',
+      'eh_trim_start': 'قِس (10 ثوانٍ)',
+      'eh_trim_sampling': 'جارٍ القياس…',
+      'eh_trim_bank': 'الجهة {n}: {v}',
+      'eh_trim_few_idle':
+          'القراءات على الخمول غير كافية. اترك المحرك على الخمول وقِس مرة أخرى.',
+      'eh_trim_few_raised':
+          'القراءات عند 2,500 دورة غير كافية. ثبّت الدورات وقِس مرة أخرى.',
+      'eh_trim_normal': 'خليط الوقود سليم.',
+      'eh_trim_vacuumLeak':
+          'الخليط فقير على الخمول وسليم على دورات أعلى: هواء غير محسوب يدخل — تسريب هواء (خرطوم متشقق، جوان مجرى السحب، أو صمام تهوية علبة المرافق).',
+      'eh_trim_leanOverall':
+          'الخليط فقير على الخمول وعلى الدورات العالية: الوقود غير كافٍ (طرمبة ضعيفة أو فلتر مسدود) أو حساس تدفق الهواء يقرأ أقل من الحقيقي.',
+      'eh_trim_lean_idle_only':
+          'الخليط فقير على الخمول. نفّذ الخطوة 2: إذا كان سليماً عند 2,500 دورة فهو تسريب هواء، وإلا فهو من الوقود أو حساس تدفق الهواء.',
+      'eh_trim_rich':
+          'الخليط غني: بخاخ يسرّب، أو ضغط وقود زائد، أو حساس تدفق هواء متسخ.',
+      'eh_trim_oneBank':
+          'الجهة {bank} فقط فيها خلل: شيء في هذا الجانب من المحرك — تسريب في السحب، أو بخاخ، أو حساس الأكسجين الخاص بها.',
+      'eh_trim_unknown': 'هذه السيارة لم تعطِ قيم تصحيح الوقود.',
+      'bmw_probe_running': 'جارٍ فحص وحدات هذه الـ BMW…',
+      'bmw_probe_title': 'الوحدات في هذه الـ BMW',
+      'bmw_probe_hint':
+          'سُئل كل عنوان وحدة هل يوجد شيء فيه (بدون تغيير أي شيء). «لا رد» يعني أن الوحدة غير مركّبة في هذه السيارة أو لا يمكن الوصول إليها. وحُفظ جدول توجيه البوابة المركزية في سجل التشخيص.',
+      'bmw_probe_unsupported': 'هذا الجهاز لا يستطيع مخاطبة الوحدات بشكل منفرد.',
+      'bmw_probe_present': 'ترد',
+      'bmw_probe_absent': 'لا رد',
+      'bmw_mod_00': 'صندوق التوصيلات',
+      'bmw_mod_01': 'الوسائد الهوائية',
+      'bmw_mod_02': 'عمود التوجيه',
+      'bmw_mod_10': 'البوابة المركزية',
+      'bmw_mod_12': 'المحرك',
+      'bmw_mod_18': 'ناقل الحركة',
+      'bmw_mod_1C': 'الشاسيه / حساس الصدمة',
+      'bmw_mod_20': 'ضغط الإطارات',
+      'bmw_mod_29': 'ABS / الثبات',
+      'bmw_mod_30': 'التوجيه الكهربائي',
+      'bmw_mod_40': 'المفاتيح والأقفال',
+      'bmw_mod_60': 'لوحة العدادات',
+      'bmw_mod_63': 'الشاشة الرئيسية',
+      'bmw_mod_72': 'الأنوار والنوافذ',
+      'bmw_mod_78': 'التكييف',
+      'clr_since_km': '{n} كم',
+      'clr_since_warmups': '{n} مرة تسخين للمحرك',
+      'clr_last': 'آخر مسح للأعطال: قبل {since}',
+      'clr_mil_km': 'قُطعت {n} كم ومصباح فحص المحرك مضاء.',
+      'clr_recent_title': 'تم مسح الأعطال مؤخراً',
+      'clr_recent_body':
+          'مرّ فقط {since} منذ آخر مسح للأعطال، فقد لا يكون العطل قد ظهر من جديد بعد. يحدث هذا كثيراً قبل بيع السيارة — أو بعد فصل البطارية.',
+      'batt_open': 'فحص البطارية والدينمو',
+      'batt_title': 'فحص البطارية والدينمو',
+      'batt_intro':
+          'ثلاث قراءات سريعة من منفذ OBD. لتكون القراءة الأولى أدق، يُفضّل أن تكون السيارة مطفأة ساعة على الأقل.',
+      'batt_step1_title': '1. المحرك مطفأ',
+      'batt_step1_body':
+          'شغّل الكهرباء (الإشعال) بدون تشغيل المحرك، والأنوار والمكيف مطفأة.',
+      'batt_step2_title': '2. التشغيل',
+      'batt_step2_body':
+          'اضغط الزر ثم شغّل المحرك خلال ثوانٍ. يراقب التطبيق كم ينخفض الجهد أثناء دوران السلف.',
+      'batt_step3_title': '3. المحرك يعمل',
+      'batt_step3_body':
+          'والمحرك على الخمول، شغّل الأنوار الأمامية ومروحة المكيف حتى يضطر الدينمو للشحن، ثم قِس.',
+      'batt_measure': 'قِس',
+      'batt_measuring': 'جارٍ القياس…',
+      'batt_start_measure': 'قِس ثم شغّل المحرك',
+      'batt_lowest': 'أقل جهد أثناء التشغيل: {v}',
+      'batt_no_crank':
+          'لم يُلاحظ تشغيل للمحرك. اضغط مرة أخرى وشغّل المحرك خلال ثوانٍ.',
+      'batt_no_reading': 'لم يعطِ الجهاز قراءة للجهد.',
+      'batt_unit_v': 'فولت',
+      'batt_grade_good': 'جيدة',
+      'batt_grade_fair': 'على الحد',
+      'batt_grade_bad': 'ضعيفة',
+      'batt_charge_ok': 'يشحن',
+      'batt_charge_low': 'منخفض',
+      'batt_charge_none': 'لا يشحن',
+      'batt_charge_high': 'مرتفع جداً',
+      'batt_charge_low_sub':
+          'السيارات ذات الشحن الذكي (BMW وكثير من السيارات الحديثة) قد تبقى على هذا الجهد إذا كانت البطارية ممتلئة. شغّل أحمالاً أكثر وقِس مرة أخرى.',
+      'batt_result': 'النتيجة',
+      'batt_restart': 'أعد الفحص',
+      'batt_sum_ok': 'البطارية والدينمو بحالة جيدة.',
+      'batt_sum_watch':
+          'لا يوجد عطل، لكن بعض القراءات على الحد. أعد الفحص بعد أسابيع.',
+      'batt_sum_battery':
+          'البطارية تبدو ضعيفة. اطلب فحصها بجهاز تحميل، وإذا غيّرتها فبعض السيارات (ومنها BMW) تحتاج تسجيل البطارية الجديدة.',
+      'batt_sum_alternator':
+          'الدينمو لا يبدو أنه يشحن. افحصه هو وسيره قريباً: السيارة ستعمل فقط حتى تفرغ البطارية.',
+      'batt_sum_overcharge':
+          'جهد الشحن مرتفع جداً وقد يتلف البطارية والإلكترونيات. افحص منظم الجهد (الكتاوت).',
+      'insp_title': 'هل السيارة جاهزة لفحص الانبعاثات؟',
+      'insp_ready': 'جاهزة',
+      'insp_ready_sub_all': 'كل الاختبارات الذاتية للسيارة مكتملة.',
+      'insp_ready_sub_one':
+          'اختبار ذاتي واحد لم يكتمل بعد ({name})، وأغلب الفحوصات تسمح بواحد.',
+      'insp_not_ready': 'غير جاهزة بعد',
+      'insp_not_ready_sub':
+          '{n} اختبارات ذاتية لم تكتمل: {names}. قُد بشكل طبيعي عدة أيام — مشاوير داخل المدينة ومشوار ثابت على طريق سريع حوالي 20 دقيقة — بدون مسح الأعطال أو فصل البطارية.',
+      'insp_mil': 'لن تجتاز الفحص',
+      'insp_mil_sub':
+          'مصباح فحص المحرك مضاء. أصلح العطل أولاً: مسح الرمز يعيد الاختبارات الذاتية من الصفر، فلن تجتاز الفحص أيضاً.',
+      'insp_caveat':
+          'مبني على القاعدة المعتادة في فحص OBD، وقد يطبّق مركز الفحص قواعده الخاصة.',
+      'dtc_advice_maker_causes': 'شائع في سيارات {maker}',
+      'dtc_advice_causes_any': 'أسباب محتملة أخرى (لأي سيارة)',
+      'dtc_returned_chip': 'رجع بعد المسح',
+      'dtc_returned_label': 'بعد المسح',
+      'dtc_returned_value': 'رجع بعد مسحه في {date}',
+      'dtc_step_returned':
+          'هذا الرمز رجع بعد مسحه، يعني السبب ما زال موجوداً. مسحه مرة أخرى لن يفيد: يحتاج إلى إصلاح.',
+      'ff_section_title': 'لحظة حدوث العطل',
+      'ff_section_sub':
+          'قراءات حفظها كمبيوتر المحرك لحظة تسجيل العطل — غالباً لأول عطل مؤكد.',
+      'ff_hint_cold':
+          'كان المحرك ما زال بارداً. الأعطال عند التشغيل البارد تشير غالباً إلى حساس أو تسريب هواء أو الثرموستات.',
+      'ff_hint_hot':
+          'كان المحرك حاراً جداً. افحص مستوى سائل التبريد ومروحة الرديتر.',
+      'ff_hint_idle': 'كانت السيارة واقفة والمحرك في وضع الخمول.',
+      'ff_hint_highway': 'كانت السيارة على سرعة طريق سريع.',
+      'ff_hint_driving': 'كانت السيارة تسير.',
+      'ff_hint_high_load':
+          'كان المحرك تحت حمل عالٍ، مثل التسارع أو صعود مرتفع.',
       'diagnostic_code_fallback': 'رمز تشخيصي',
 
       // History screen (extras)
@@ -1729,7 +2344,7 @@ class AppLocalizations {
       'dashcam_enable_hint': 'فعّلها لبدء التسجيل',
       'quick_actions': 'إجراءات سريعة',
       'climate': 'المكيّف',
-      'splash_tagline': 'تشخيص احترافي',
+      'splash_tagline': 'انطلق بثقة',
       'splash_initializing': 'جارٍ تهيئة النظام...',
       // Diagnostic code detail / report (fix agent 5)
       'dtc_no_description': 'لا يتوفر وصف لهذا الرمز',
@@ -1865,6 +2480,82 @@ class AppLocalizations {
       'smart_key_finding': 'جارٍ تشغيل الغمازات والبوق…',
       'smart_key_found': 'يفترض أن السيارة تُضيء وتُنبّه الآن.',
       'smart_key_lock_unknown': 'حالة القفل غير معروفة',
+      'ai_title': 'الميكانيكي الذكي',
+      'ai_car_unknown': 'لم يتم التعرف على السيارة',
+      'ai_pending': 'معلّق',
+      'ai_kickoff':
+          'اشرح لي أكواد الأعطال في سيارتي ببساطة: ماذا يعني كل كود، وما مدى '
+          'خطورته، وماذا أفعل الآن.',
+      'ai_kickoff_no_codes':
+          'لا توجد أكواد أعطال مخزّنة في سيارتي. هل هناك شيء يجب أن أفحصه مع ذلك؟',
+      'ai_bubble_codes': '{n} أكواد من آخر فحص',
+      'ai_title_pp': 'مستشار الشراء',
+      'ai_photo_light': 'صوّر لمبة التحذير',
+      'ai_photo_attach': 'إرفاق صورة',
+      'ai_photo_camera': 'التقاط صورة',
+      'ai_photo_gallery': 'اختيار من المعرض',
+      'ai_photo_ready': 'الصورة جاهزة. أضف سؤالاً أو أرسلها كما هي.',
+      'ai_photo_remove': 'إزالة الصورة',
+      'ai_photo_default': 'ما هذه اللمبة، وما مدى خطورتها، وماذا أفعل؟',
+      'ai_photo_label': 'صورتك',
+      'ai_photo_failed':
+          'تعذّر فتح الكاميرا أو المعرض. تحقّق من صلاحيات الكاميرا والصور '
+          'للتطبيق في الإعدادات.',
+      'ai_photo_unsupported': 'لا يمكن قراءة صيغة هذه الصورة. التقط صورة جديدة بالكاميرا.',
+      'ai_open_pp': 'اسأل الذكاء الاصطناعي عن السيارة',
+      'ai_kickoff_pp':
+          'أفكر في شراء هذه السيارة. من نتيجة هذا الفحص: ما الذي يجب أن '
+          'يقلقني، وماذا أسأل البائع أو أطلب من الورشة التأكد منه، وهل هناك ما '
+          'يبرر طلب سعر أقل؟',
+      'ai_suggest_pp_walk': 'هل أتركها ولا أشتريها؟',
+      'ai_suggest_pp_price': 'كم أطلب تخفيضاً في السعر؟',
+      'ai_suggest_pp_seller': 'ماذا أسأل البائع؟',
+      'ai_suggest_pp_workshop': 'ماذا تفحص الورشة قبل أن أدفع؟',
+      'ai_intro':
+          'اسألني أي شيء عن سيارتك: لمبة تحذير، صوت غريب، أو الصيانة التي '
+          'تحتاجها. ولشرح أكواد الأعطال، افحص السيارة أولاً.',
+      'ai_scan_now': 'افحص سيارتي',
+      'ai_suggest_light': 'ظهرت لمبة تحذير',
+      'ai_suggest_noise': 'سيارتي تُصدر صوتاً غريباً',
+      'ai_suggest_service': 'ما الصيانة التي تحتاجها سيارتي؟',
+      'ai_disclaimer':
+          'إرشادات بالذكاء الاصطناعي من الأكواد ورقم الشاصي (VIN) — لا يرى '
+          'السيارة. تأكّد مع الورشة قبل تبديل أي قطعة.',
+      'ai_thinking': 'جارٍ قراءة الأكواد…',
+      'ai_input_hint': 'اسأل عن سيارتك…',
+      'ai_send': 'إرسال',
+      'ai_suggest_drive': 'هل أستطيع قيادتها الآن؟',
+      'ai_suggest_cost': 'كم تكلفة الإصلاح تقريباً؟',
+      'ai_suggest_diy': 'هل أستطيع إصلاحها بنفسي؟',
+      'ai_suggest_workshop': 'ماذا أقول للورشة؟',
+      'ai_chat_full': 'امتلأت هذه المحادثة. ارجع وافتحها من جديد لبدء محادثة جديدة.',
+      'ai_error_notConfigured': 'الميكانيكي الذكي غير متاح بعد. ما زالت النصائح المحفوظة لكل كود تعمل.',
+      'ai_error_rateLimited': 'أرسلت أسئلة كثيرة خلال الساعة الأخيرة. حاول بعد قليل.',
+      'ai_error_refused': 'لم يستطع المساعد الإجابة عن هذا. جرّب صياغة السؤال بشكل آخر.',
+      'ai_error_signedOut': 'انتهت جلستك. سجّل الدخول مرة أخرى لاستخدام الميكانيكي الذكي.',
+      'ai_error_offline': 'لا يوجد اتصال بالإنترنت. تحقّق من الاتصال وحاول مجدداً.',
+      'ai_error_cutShort': 'انقطعت الإجابة. حاول مجدداً.',
+      'ai_error_unavailable': 'لم يرد الميكانيكي الذكي. حاول بعد لحظات.',
+      'find_car_title': 'إيجاد السيارة',
+      'find_car_parked': 'سيارتك هنا',
+      'find_car_seen_at': 'آخر ظهور {when}',
+      'find_car_with_you': 'سيارتك معك',
+      'find_car_with_you_body':
+          'الجهاز متصل، لذا السيارة في مكان جوالك. يُحفظ موقعها عندما '
+          'تبتعد عنها.',
+      'find_car_locating': 'جارٍ تحديد موقعك…',
+      'find_car_locating_body': 'الجهاز متصل — السيارة في مكانك.',
+      'find_car_need_location':
+          'اسمح بالوصول إلى الموقع ليحفظ التطبيق مكان وقوف سيارتك.',
+      'find_car_none': 'لا يوجد موقع محفوظ بعد',
+      'find_car_none_body':
+          'وصّل الجهاز وأنت داخل السيارة. يحفظ التطبيق مكان السيارة '
+          'ويُبقيه عندما تتركها.',
+      'find_car_directions': 'المشي إلى السيارة',
+      'find_car_signal': 'إضاءة وبوق',
+      'find_car_centre': 'إظهار السيارة',
+      'find_car_no_maps': 'تعذّر فتح تطبيق الخرائط.',
+      'today': 'اليوم',
       'smart_key_door_open': 'أحد الأبواب غير مقفل',
       // Dead-tap / fake-success fixes (agent 7)
       'profile_save_failed': 'تعذّر حفظ تغييراتك على هذا الجهاز. يرجى المحاولة مجدداً.',

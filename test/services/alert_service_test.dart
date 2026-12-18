@@ -214,12 +214,15 @@ void main() {
       expect(alerts.single.severity, AlertSeverity.warning);
     });
 
-    test('knock retard: −8° quiet, −8.5° fires', () async {
-      await emit(_with(timingAdvanceDeg: -8));
+    test('retarded timing never alerts — it cannot prove knock or bad fuel',
+        () async {
+      // Cold-start catalyst heating, gear-shift torque cut and overrun all
+      // pull timing far below zero on a healthy engine.
+      for (final deg in [-8.5, -12.0, -20.0, -35.0, -64.0]) {
+        await emitAfter(const Duration(minutes: 1),
+            _with(timingAdvanceDeg: deg));
+      }
       expect(alerts, isEmpty);
-      await emit(_with(timingAdvanceDeg: -8.5));
-      expect(alerts.single.id, 'knock_retard');
-      expect(alerts.single.message, contains('-8.5°'));
     });
 
     test('low fuel: 8.1 % quiet, 8 % fires (inclusive)', () async {
@@ -334,11 +337,6 @@ void main() {
           const Duration(seconds: 10), _with(rpm: 7000), 'overrev');
     });
 
-    test('knock retard held repeats every 30 s', () async {
-      await expectCooldown(const Duration(seconds: 30),
-          _with(timingAdvanceDeg: -12), 'knock_retard');
-    });
-
     test('intake heat soak held repeats every 30 s', () async {
       await expectCooldown(const Duration(seconds: 30),
           _with(intakeAirTempC: 70), 'intake_heat');
@@ -449,14 +447,6 @@ void main() {
       );
     });
 
-    test('knock re-arms at ≥ −5°, not −5.1°', () async {
-      await expectRearm(
-        firing: _with(timingAdvanceDeg: -10),
-        inBand: _with(timingAdvanceDeg: -5.1),
-        rearmed: _with(timingAdvanceDeg: -5),
-      );
-    });
-
     test('low fuel re-arms at ≥ 12 %, not 11.9 %', () async {
       await expectRearm(
         firing: _with(fuelLevelPct: 7),
@@ -476,11 +466,11 @@ void main() {
     test('a frame with missing PIDs re-arms nothing', () async {
       await emit(_with(rpm: 7000, timingAdvanceDeg: -10, fuelLevelPct: 5,
           intakeAirTempC: 70));
-      expect(alerts, hasLength(4));
+      expect(alerts, hasLength(3));
       await emitAfter(const Duration(seconds: 1), const OBDLiveData());
       await emitAfter(const Duration(seconds: 1), _with(rpm: 7000,
           timingAdvanceDeg: -10, fuelLevelPct: 5, intakeAirTempC: 70));
-      expect(alerts, hasLength(4));
+      expect(alerts, hasLength(3));
     });
 
     test('a re-armed episode starts its own cooldown', () async {
@@ -538,8 +528,8 @@ void main() {
       'a failing system notification does not escape as an unhandled error',
       () async {
         notificationsFail = true;
-        await emit(_with(timingAdvanceDeg: -12));
-        expect(alerts.single.id, 'knock_retard'); // in-app alert delivered
+        await emit(_with(intakeAirTempC: 70));
+        expect(alerts.single.id, 'intake_heat'); // in-app alert delivered
         await settleSideEffects(); // must not surface an uncaught error
       },
     );

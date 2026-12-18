@@ -74,6 +74,11 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  pdf: ^3.12.0
+  # pdf 3.12 (the newest for Dart 3.11) caps archive below 4.1, but the
+  # image version pub then picks (4.11) needs a newer archive and does not
+  # compile. 4.5.4 works with archive 4.0.9. Lift once the SDK is >= 3.12.
+  image: 4.5.4
 
 dev_dependencies:
   flutter_test:

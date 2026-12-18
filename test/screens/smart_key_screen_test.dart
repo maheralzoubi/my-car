@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:mycar/core/services/car_location_service.dart';
 import 'package:mycar/core/services/obd_service.dart';
+import 'package:mycar/modules/home/presentation/pages/findCarScreen/find_car_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/smartKeyScreen/smart_key_screen.dart';
 
 import '../helpers/fake_obd_adapter.dart';
+import '../helpers/fake_position_source.dart';
+import 'find_car_screen_test.dart' show mockMapViews;
 import 'helpers/screen_harness.dart';
 
 Future<void> _pump(
@@ -30,6 +34,10 @@ void main() {
   setUp(() {
     fake = FakeOBDAdapter();
     OBDService.setTestAdapter(fake); // not initialized = no vehicle link
+    // Find Car opens a map: keep it off the real GPS.
+    CarLocationService.instance = CarLocationService(
+      source: FakePositionSource(allowed: false),
+    );
   });
   tearDown(() => fake.dispose());
 
@@ -122,19 +130,38 @@ void main() {
       expect(find.text('Unlocked'), findsOneWidget);
     });
 
-    testWidgets('find car sends the maker commands and reports back', (
-      tester,
-    ) async {
+    testWidgets('find car opens the map, where flash & honk sends the '
+        'maker commands', (tester) async {
+      mockMapViews(tester);
       await connect();
       fake.actionResult = const CommandResult(CommandStatus.done);
       await _pump(tester);
       await tester.pump(const Duration(seconds: 1));
 
       await tester.tap(find.text('Find Car'));
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.byType(FindCarScreen), findsOneWidget);
+      // Opening the map alone does not touch the car.
+      expect(fake.actionsRun, isEmpty);
 
+      await tester.tap(find.text('Flash & honk'));
+      await tester.pump(const Duration(seconds: 1));
       expect(fake.actionsRun, [CarAction.findCar]);
       await tester.pump(const Duration(seconds: 9));
+    });
+
+    testWidgets('find car on a car with no such command: map, no honk', (
+      tester,
+    ) async {
+      mockMapViews(tester);
+      await connect(vin: null);
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.text('Find Car'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.byType(FindCarScreen), findsOneWidget);
+      expect(find.text('Flash & honk'), findsNothing);
     });
 
     testWidgets('every action the car supports gets a tile, and opening '
@@ -193,14 +220,14 @@ void main() {
       await tester.pump(const Duration(seconds: 9));
     });
 
-    testWidgets('a car with no known actions shows only the climate demo '
-        'tile', (tester) async {
+    testWidgets('a car with no known actions shows only Find Car (a map, '
+        'so every car has it) and the climate demo tile', (tester) async {
       await connect(vin: 'JTDKN3DU0A0123456'); // Toyota
       await _pump(tester);
       await tester.pump(const Duration(seconds: 1));
 
       expect(find.text('Windows Down'), findsNothing);
-      expect(find.text('Find Car'), findsNothing);
+      expect(find.text('Find Car'), findsOneWidget);
       expect(find.text('Climate'), findsOneWidget);
     });
 
@@ -470,9 +497,21 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('find car opens the map even with no adapter', (
+      tester,
+    ) async {
+      mockMapViews(tester);
+      await _pump(tester);
+      await tapVisible(tester, find.text(tr('find_car')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.byType(FindCarScreen), findsOneWidget);
+      expect(find.text(tr('find_car_signal')), findsNothing);
+      await unmount(tester);
+    });
+
     testWidgets('quick actions respond instead of a dead tap', (tester) async {
       await _pump(tester);
-      for (final key in ['climate', 'find_car']) {
+      for (final key in ['climate']) {
         await tapVisible(tester, find.text(tr(key)));
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(SnackBar), findsOneWidget, reason: key);

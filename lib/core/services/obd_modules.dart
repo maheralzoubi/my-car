@@ -9,7 +9,23 @@ import 'vin_decoder.dart';
 // maker, picked from the VIN.
 
 /// A control module outside standard OBD-II.
-enum VehicleModule { abs, airbag, steering, body, cluster }
+enum VehicleModule {
+  abs,
+  airbag,
+  steering,
+  body,
+  cluster,
+
+  /// The automatic gearbox's own computer. Its faults rarely reach a
+  /// standard scan: the engine only reports P0700 ("the transmission has a
+  /// fault") while the real code stays in here.
+  transmission,
+
+  /// A crash sensor that lives outside the airbag module — on BMW F-series
+  /// the central crash sensor sits in the ICM, so airbag-lamp faults are
+  /// often stored there rather than in the ACSM. Shown with the airbag.
+  crashSensor,
+}
 
 /// 11-bit CAN IDs of one module: where to send a request and where its
 /// answer comes from.
@@ -833,7 +849,13 @@ class VehicleProfile {
   /// F / G series (2009+: D-CAN behind the central gateway), e.g. the
   /// 2014 640i (F06 / F12 / F13). DSC = stability control incl. ABS,
   /// ACSM = crash safety (airbags), EPS = steering, KOMBI = cluster,
-  /// CAS = car access system (keys, central locking).
+  /// CAS = car access system (keys, central locking), EGS = the automatic
+  /// gearbox (ZF 8HP on the 640i).
+  ///
+  /// EGS at 0x18 is the address BMW's tools use across F-series cars, but
+  /// unlike ACSM it has not been read back on the test car yet: a silent
+  /// 0x18 reads "no reply" and the transmission lamp stays on the
+  /// standard scan alone.
   ///
   /// The addresses come from BMW's own central-gateway description
   /// (zgw_01.prg, tables TabDiagAdressen and GROBNAME) — that table *is*
@@ -854,6 +876,11 @@ class VehicleProfile {
       VehicleModule.steering: ModuleAddress.bmw(0x30),
       VehicleModule.cluster: ModuleAddress.bmw(0x60),
       VehicleModule.body: ModuleAddress.bmw(0x40),
+      VehicleModule.transmission: ModuleAddress.bmw(0x18),
+      // ICM (integrated chassis management), home of the F-series central
+      // crash sensor: zgw_01.prg routes it at 0x1C like the rest. Not yet
+      // read back on the test car.
+      VehicleModule.crashSensor: ModuleAddress.bmw(0x1C),
     },
   );
 
@@ -1181,6 +1208,134 @@ class VehicleProfile {
   }
 }
 
+/// One fault record as a module reports it: the code and, for UDS
+/// modules, its status byte (ISO 14229-1 DTCStatusMask). KWP modules give
+/// no status, so [status] is null there and the code is simply stored.
+class DtcRecord {
+  const DtcRecord(this.code, [this.status, this.dtcHex]);
+
+  /// The three DTC bytes as sent (UDS only): what a snapshot request names.
+  final String? dtcHex;
+
+  /// The third byte, SAE J2012's failure type (e.g. 0x13 circuit open).
+  int? get failureType =>
+      dtcHex == null ? null : int.parse(dtcHex!.substring(4, 6), radix: 16);
+
+  /// "B1183", "B1183-11" (Honda) or six hex digits (BMW) — the maker's form.
+  final String code;
+  final int? status;
+
+  /// The five-character SAE code the description is looked up by, when
+  /// [code] is one ("B1183-11" → "B1183"); null for raw maker numbering.
+  String? get saeCode {
+    final m = RegExp(r'^[PCBU][0-9A-F]{4}').firstMatch(code);
+    return m?.group(0);
+  }
+
+  bool _bit(int b) => (status ?? 0) & b != 0;
+
+  /// Failing right now (testFailed).
+  bool get activeNow => _bit(0x01);
+
+  /// Pending: failed in this or the last drive cycle, not yet confirmed.
+  bool get pending => _bit(0x04);
+
+  /// Confirmed and stored. A KWP record (no status) counts as stored.
+  bool get confirmed => status == null || _bit(0x08);
+
+  /// The module asks for its warning lamp because of this fault.
+  bool get lampOn => _bit(0x80);
+
+  /// The component's self-test has not run since the codes were cleared —
+  /// "not checked yet", which is not the same as "fine".
+  bool get notTestedSinceClear => _bit(0x10);
+
+  /// It has failed at some point since the codes were last cleared.
+  bool get failedSinceClear => _bit(0x20);
+
+  /// Anything wrong with it at all, now or remembered.
+  bool get faulty =>
+      status == null || activeNow || pending || confirmed || failedSinceClear;
+}
+
+/// Everything one module would say about itself, read-only: who it is,
+/// what it has stored, and — when it supports listing them — every fault it
+/// is able to detect, which is the list of the parts it watches.
+class ModuleReport {
+  const ModuleReport({
+    required this.module,
+    required this.address,
+    this.identity = const {},
+    this.faults = const [],
+    this.faultsRefusal,
+    this.monitored,
+    this.monitoredRefusal,
+    this.snapshots = const {},
+  });
+
+  final VehicleModule module;
+
+  /// Where it answered — the profile's address or one of its alternates.
+  final ModuleAddress address;
+
+  /// Identification data, by the UDS identifier it came from (0xF187 part
+  /// number, 0xF197 system name…), as text when it is printable.
+  final Map<int, String> identity;
+
+  /// Its stored faults, with their status when the module gives one.
+  final List<DtcRecord> faults;
+
+  /// Why the fault list could not be read (one technical line), when not.
+  final String? faultsRefusal;
+
+  /// Every fault it can detect (UDS 19 0A), each with its current status.
+  /// Null when the module does not support that request.
+  final List<DtcRecord>? monitored;
+  final String? monitoredRefusal;
+
+  /// For each stored fault, the conditions recorded when it set (UDS 19 04),
+  /// raw — the layout is the maker's.
+  final Map<String, String> snapshots;
+
+  /// The parts it watches, one entry per five-character code: a part can
+  /// be reported failing in several ways (open, short, resistance…) and
+  /// each is its own record in [monitored].
+  Map<String, List<DtcRecord>> get components {
+    final out = <String, List<DtcRecord>>{};
+    for (final r in monitored ?? const <DtcRecord>[]) {
+      out.putIfAbsent(r.saeCode ?? r.code, () => []).add(r);
+    }
+    return out;
+  }
+
+  /// Identity labels, in the order a technician reads them.
+  static const identityLabels = <int, String>{
+    0xF197: 'System',
+    0xF187: 'Part number',
+    0xF191: 'Hardware number',
+    0xF189: 'Software version',
+    0xF18A: 'Supplier',
+    0xF18C: 'Serial number',
+    0xF190: 'VIN stored in the module',
+  };
+
+  /// A plain-text copy for sharing.
+  String toText() => [
+    '${module.name} @ ${address.requestHex}',
+    for (final e in identity.entries)
+      '${identityLabels[e.key] ?? e.key.toRadixString(16)}: ${e.value}',
+    'Faults: ${faultsRefusal ?? (faults.isEmpty ? 'none' : '')}',
+    for (final f in faults)
+      '  ${f.code}'
+          '${f.status == null ? '' : ' status ${f.status!.toRadixString(16).padLeft(2, '0')}'}',
+    if (monitored != null) 'Monitored: ${monitored!.length} fault types, '
+        '${components.length} parts',
+    if (monitored == null && monitoredRefusal != null)
+      'Monitored: $monitoredRefusal',
+    for (final e in snapshots.entries) 'Snapshot ${e.key}: ${e.value}',
+  ].join('\n');
+}
+
 /// A module that answered the discovery sweep: where it was asked, where
 /// it answered, and what it says about itself. For a maker with no
 /// published addresses, this is how a profile is built — from a real car.
@@ -1341,6 +1496,10 @@ abstract final class Uds {
   static const nrcServiceNotSupported = 0x11;
   static const nrcSubFunctionNotSupported = 0x12;
 
+  /// requestOutOfRange — e.g. no snapshot is stored for that fault. Not a
+  /// refusal that another session would change.
+  static const nrcRequestOutOfRange = 0x31;
+
   /// Parses a KWP `53 <count>` answer: two-byte codes, no status byte, so
   /// everything it reports is a stored fault. Null when [payload] is not
   /// that response, or when it carries fewer codes than it promised — a
@@ -1397,6 +1556,45 @@ abstract final class Uds {
       if (status & 0x40 != 0) present.add(code);
     }
     return [for (final c in order) present.contains(c) ? c : '~$c'];
+  }
+
+  /// Parses a ReadDTCInformation answer with status — "59 02" (by status
+  /// mask) or "59 0A" (every supported DTC) — into records, keeping each
+  /// record's own status byte rather than collapsing them. Null when
+  /// [payload] is not that answer, or is cut short.
+  static List<DtcRecord>? parseDtcRecords(
+    String payload, {
+    required int subFunction,
+    bool raw = false,
+    bool failureType = false,
+  }) {
+    final hex = payload.toUpperCase();
+    final head = '59${_hex2(subFunction)}';
+    if (!hex.startsWith(head) || hex.length < 6) return null;
+    if ((hex.length - 6) % 8 != 0) return null;
+    final out = <DtcRecord>[];
+    for (var i = 6; i + 8 <= hex.length; i += 8) {
+      final dtc = hex.substring(i, i + 6);
+      if (dtc == '000000') continue;
+      final b1 = int.parse(dtc.substring(0, 2), radix: 16);
+      final sae =
+          '${'PCBU'[(b1 >> 6) & 3]}'
+          '${(b1 & 0x3F).toRadixString(16).toUpperCase().padLeft(2, '0')}'
+          '${dtc.substring(2, 4)}';
+      final code = raw
+          ? dtc
+          : failureType
+          ? '$sae-${dtc.substring(4, 6)}'
+          : sae;
+      out.add(
+        DtcRecord(
+          code,
+          int.parse(hex.substring(i + 6, i + 8), radix: 16),
+          dtc,
+        ),
+      );
+    }
+    return out;
   }
 
   static const _confirmed = 0x08;
@@ -1510,4 +1708,45 @@ abstract final class Uds {
 
   static String _hex2(int b) =>
       b.toRadixString(16).toUpperCase().padLeft(2, '0');
+}
+
+// ── BMW: which modules this car has ────────────────────────────────────────
+
+/// BMW F-series diagnostic addresses checked by [OBDAdapter.probeBmwModules],
+/// with BMW's own module abbreviation. From the central gateway's routing
+/// table (zgw_01.prg, TabDiagAdressen) — routable is not the same as
+/// fitted, which is what the probe finds out on a given car.
+const bmwDiagAddresses = <int, String>{
+  0x00: 'JBBF',
+  0x01: 'ACSM',
+  0x02: 'SZL',
+  0x10: 'ZGW',
+  0x12: 'DME',
+  0x18: 'EGS',
+  0x1C: 'ICM',
+  0x20: 'RDC',
+  0x29: 'DSC',
+  0x30: 'EPS',
+  0x40: 'CAS',
+  0x60: 'KOMBI',
+  0x63: 'CIC',
+  0x72: 'FRM',
+  0x78: 'IHKA',
+};
+
+/// One address of a [bmwDiagAddresses] check: whether a module answered.
+class ModuleProbe {
+  const ModuleProbe(this.address, this.name, {required this.present});
+
+  final int address;
+
+  /// BMW's abbreviation (e.g. 'ACSM').
+  final String name;
+
+  /// It answered `3E 00` — positively or with a refusal, either of which
+  /// proves a module is there. False: not fitted, or not reachable.
+  final bool present;
+
+  String get addressHex =>
+      address.toRadixString(16).toUpperCase().padLeft(2, '0');
 }

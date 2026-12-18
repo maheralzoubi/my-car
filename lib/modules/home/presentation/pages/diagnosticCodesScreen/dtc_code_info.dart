@@ -79,7 +79,11 @@ class DtcCodeInfo {
 
   /// General next steps that hold for this kind of code — nothing here is
   /// specific to a single code's root cause.
-  List<String> nextStepKeys({bool isPending = false}) => [
+  ///
+  /// [returned]: the code came back after it was cleared, so the cause is
+  /// still there — that leads, because it changes what clearing is worth.
+  List<String> nextStepKeys({bool isPending = false, bool returned = false}) => [
+        if (returned) 'dtc_step_returned',
         'dtc_step_record',
         if (isPending) 'dtc_step_pending',
         if (typeKey != null)
