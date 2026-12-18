@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../constants/app_colors.dart';
 import 'obd_service.dart';
 
 // ── Alert model ───────────────────────────────────────────────────────────────
@@ -268,7 +269,7 @@ class AlertService {
         icon: '@mipmap/ic_launcher',
         color: alert.severity == AlertSeverity.critical
             ? const Color(0xFFFF1744)
-            : const Color(0xFFFF6B35),
+            : AppColors.brandSecondary,
       ),
     );
     try {
