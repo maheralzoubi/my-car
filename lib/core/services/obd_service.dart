@@ -166,7 +166,7 @@ class OBDService {
       device = _lastDevice?.platformName;
     } catch (_) {} // test doubles may not implement it
     return OBDLog.instance.dump(header: [
-      'MyCar OBD diagnostic log — ${DateTime.now().toIso8601String()}',
+      'Miqdam Car OBD diagnostic log — ${DateTime.now().toIso8601String()}',
       'State: ${_state.name}',
       if (device != null) 'Device: "$device"',
       if (info?.version != null) 'Adapter: ${info!.version}',

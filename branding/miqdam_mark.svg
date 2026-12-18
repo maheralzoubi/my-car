@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12.5 18.5 75 58.5">
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30.081 67.500L34.412 65.000M27.349 52.006L32.273 52.874M35.216 38.381L38.430 42.211M50.000 33.000L50.000 38.000M64.784 38.381L61.570 42.211M72.651 52.006L67.727 52.874M69.919 67.500L65.588 65.000" stroke="#9B8CFF" stroke-opacity="0.7" stroke-width="3"/>
+    <path d="M21.421 72.500A33 33 0 1 1 78.579 72.500" stroke="#9B8CFF" stroke-width="9"/>
+    <polyline points="35,56 46,67 69,37" stroke="#F4C58A" stroke-width="9"/>
+  </g>
+</svg>

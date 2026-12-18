@@ -9,7 +9,7 @@ import '../../../../../core/ui_kit/ui_kit.dart';
 
 // ── Public widget ──────────────────────────────────────────────────────────────
 
-/// Live-data dial in the MyCar presentation style: a semicircle arc on the
+/// Live-data dial in the Miqdam Car style: a semicircle arc on the
 /// kit's track color, the reading (left-to-right, also in Arabic) inside the
 /// arc and a caption under it. Above [dangerAt] the arc and the number turn
 /// red; the end of the scale past [dangerAt] is tinted red.

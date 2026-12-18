@@ -85,7 +85,8 @@ void main() {
         await _pump(tester, locale: locale);
         expectNoException(tester);
 
-        expect(find.text('CARDIAG'), findsOneWidget);
+        expect(find.text('MIQDAM CAR'), findsOneWidget);
+        expect(find.text('مقدام'), findsOneWidget);
         expect(
           find.text(tr('professional_vehicle_diagnostics', locale)),
           findsOneWidget,

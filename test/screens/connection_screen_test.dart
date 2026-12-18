@@ -66,8 +66,8 @@ void main() {
     await tester.pumpWidget(_wrap(const ConnectionScreen()));
     await tester.pump();
 
-    // "CARDIAG" is the en translation of 'app_name'
-    expect(find.text('CARDIAG'), findsOneWidget);
+    // "Miqdam Car" is the en translation of 'app_name'
+    expect(find.text('Miqdam Car'), findsOneWidget);
   });
 
   testWidgets('shows "Connect to Vehicle" title', (tester) async {
@@ -338,7 +338,7 @@ void main() {
     await tester.tap(find.text('Copy diagnostic log'));
     await tester.pump();
 
-    expect(copied, contains('MyCar OBD diagnostic log'));
+    expect(copied, contains('Miqdam Car OBD diagnostic log'));
     expect(copied, contains('ecuNotResponding'));
     expect(copied, contains('TX 0100'));
     expect(find.textContaining('Diagnostic log copied'), findsOneWidget);

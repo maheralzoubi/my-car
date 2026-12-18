@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mycar/app/app.dart';
 import 'package:mycar/core/localization/app_localizations.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/spalchScreen/spalch_screen.dart';
 
 // The splash is pumped through the real [App] so it runs with the app's own
@@ -43,12 +44,13 @@ void main() {
       final initializing = AppLocalizations.of(
         tester.element(find.byType(SplashScreen)),
       ).tr('splash_initializing');
-      expect(find.text('CARDIAG'), findsOneWidget);
+      expect(find.text(Brand.nameArabic), findsOneWidget);
+      expect(find.text(Brand.nameLatin), findsOneWidget);
       expect(find.text(initializing), findsOneWidget);
 
       // All content stays on screen (edges inclusive).
       final screen = Offset.zero & size;
-      for (final text in ['CARDIAG', initializing]) {
+      for (final text in [Brand.nameArabic, Brand.nameLatin, initializing]) {
         final rect = tester.getRect(find.text(text));
         expect(screen.intersect(rect), rect,
             reason: '"$text" at $rect is outside $screen');

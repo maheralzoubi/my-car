@@ -3,6 +3,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:mycar/core/constants/app_colors.dart';
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/localization/app_localizations.dart';
 import 'package:mycar/core/services/maintenance_service.dart';
@@ -331,7 +332,7 @@ void main() {
   // ══ Fixes: navigation, maintenance, localization, lamps, layout ══════════
 
   group('fixes', () {
-    const cyan = Color(0xFF00D9FF);
+    const cyan = AppColors.brandPrimary;
     const locales = [en, ar];
 
     setUpAll(loadAppFonts);

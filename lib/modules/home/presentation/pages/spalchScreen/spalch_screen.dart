@@ -187,7 +187,7 @@ class _SplashScreenState extends State<SplashScreen>
     );
   }
 
-  /// Cyan app mark on a soft glow that breathes slowly.
+  /// Logo tile on a soft violet glow that breathes slowly.
   Widget _buildLogo() {
     final size = 104.r;
     return ExcludeSemantics(
@@ -205,8 +205,8 @@ class _SplashScreenState extends State<SplashScreen>
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      AppColors.accentCyan.withValues(
-                        alpha: 0.10 + 0.08 * _glowController.value,
+                      AppColors.brandPrimary.withValues(
+                        alpha: 0.12 + 0.10 * _glowController.value,
                       ),
                       AppColors.transparent,
                     ],
@@ -218,29 +218,7 @@ class _SplashScreenState extends State<SplashScreen>
               opacity: _logoOpacity,
               child: ScaleTransition(
                 scale: _logoScale,
-                child: Container(
-                  width: size,
-                  height: size,
-                  decoration: BoxDecoration(
-                    color: KitColors.card,
-                    borderRadius: BorderRadius.circular(30.r),
-                    border: Border.all(
-                      color: AppColors.accentCyan.withValues(alpha: 0.35),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.accentCyan.withValues(alpha: 0.18),
-                        blurRadius: 32.r,
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.directions_car_filled_rounded,
-                    size: 54.r,
-                    color: AppColors.accentCyan,
-                  ),
-                ),
+                child: MiqdamLogoTile(size: size),
               ),
             ),
           ],
@@ -256,17 +234,8 @@ class _SplashScreenState extends State<SplashScreen>
         opacity: _titleOpacity,
         child: Column(
           children: [
-            Text(
-              'CARDIAG',
-              textDirection: TextDirection.ltr,
-              style: AppTextStyles.display.copyWith(
-                fontSize: 40.sp,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 4,
-                color: AppColors.accentCyan,
-              ),
-            ),
-            SizedBox(height: 8.h),
+            MiqdamWordmark(size: 44.sp),
+            SizedBox(height: 14.h),
             Text(
               context.tr('splash_tagline'),
               textAlign: TextAlign.center,
@@ -283,7 +252,7 @@ class _SplashScreenState extends State<SplashScreen>
     );
   }
 
-  /// Thin track with a cyan segment sweeping across it, then the status.
+  /// Thin track with a violet segment sweeping across it, then the status.
   Widget _buildLoadingIndicator() {
     final width = 180.w;
     final segment = 56.w;
@@ -320,7 +289,7 @@ class _SplashScreenState extends State<SplashScreen>
                         width: segment,
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: AppColors.accentCyan,
+                            color: AppColors.brandPrimary,
                             borderRadius: BorderRadius.circular(3.r),
                           ),
                         ),

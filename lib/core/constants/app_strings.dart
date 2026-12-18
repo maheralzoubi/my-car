@@ -3,11 +3,11 @@ abstract final class AppStrings {
   AppStrings._();
 
   // App
-  static const String appName = 'MyCar';
+  static const String appName = 'Miqdam Car';
 
   // Home
   static const String homeTitle = 'Home';
-  static const String homeWelcome = 'Welcome to MyCar';
+  static const String homeWelcome = 'Welcome to Miqdam Car';
   static const String homeSubtitle = 'Your car companion app';
   static const String counterLabel = 'Counter';
   static const String counterHint = 'You have pushed the button this many times:';

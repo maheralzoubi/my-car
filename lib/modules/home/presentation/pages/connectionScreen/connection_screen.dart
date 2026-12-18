@@ -531,7 +531,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     try {
       await Share.share(
         OBDService.instance.diagnosticReport(),
-        subject: 'MyCar OBD diagnostic log',
+        subject: 'Miqdam Car OBD diagnostic log',
       );
     } catch (_) {} // no share sheet available: Copy still works
   }
@@ -717,14 +717,11 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     return Row(
       children: [
         Expanded(
-          child: Text(
-            context.tr('app_name'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTextStyles.title.copyWith(
-              fontSize: 17.sp,
-              fontWeight: FontWeight.w800,
-              color: AppColors.accentCyan,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: MiqdamInlineLogo(
+              label: context.tr('app_name'),
+              size: 18.sp,
             ),
           ),
         ),

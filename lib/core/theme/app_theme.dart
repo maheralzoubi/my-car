@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../constants/constants.dart';
 import 'app_text_styles.dart';
 
-/// Application theme. The app is dark-only, built on the cyan / orange
+/// Application theme. The app is dark-only, built on the Miqdam violet / sand
 /// brand palette in [AppColors].
 abstract final class AppTheme {
   AppTheme._();
@@ -23,11 +23,11 @@ abstract final class AppTheme {
     const colorScheme = ColorScheme.dark(
       primary: AppColors.accentCyan,
       onPrimary: AppColors.onAccent,
-      primaryContainer: Color(0xFF00363F),
+      primaryContainer: Color(0xFF2A2357),
       onPrimaryContainer: AppColors.accentCyan,
       secondary: AppColors.accentOrange,
       onSecondary: AppColors.onAccent,
-      secondaryContainer: Color(0xFF3D1A0D),
+      secondaryContainer: Color(0xFF3B2C17),
       onSecondaryContainer: AppColors.accentOrange,
       tertiary: AppColors.statusOk,
       onTertiary: AppColors.onAccent,

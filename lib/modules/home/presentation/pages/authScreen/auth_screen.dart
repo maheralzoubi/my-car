@@ -193,42 +193,9 @@ class _AuthScreenState extends State<AuthScreen>
   Widget _buildLogo() {
     return Column(
       children: [
-        ExcludeSemantics(
-          child: Container(
-            width: 72.r,
-            height: 72.r,
-            decoration: BoxDecoration(
-              color: KitColors.card,
-              borderRadius: BorderRadius.circular(22.r),
-              border: Border.all(
-                color: AppColors.accentCyan.withValues(alpha: 0.35),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.accentCyan.withValues(alpha: 0.16),
-                  blurRadius: 28.r,
-                ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.directions_car_filled_rounded,
-              size: 38.r,
-              color: AppColors.accentCyan,
-            ),
-          ),
-        ),
+        MiqdamLogoTile(size: 72.r, glow: 0.3),
         SizedBox(height: 16.h),
-        Text(
-          'CARDIAG',
-          textDirection: TextDirection.ltr,
-          style: AppTextStyles.display.copyWith(
-            fontSize: 30.sp,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 3,
-            color: AppColors.accentCyan,
-          ),
-        ),
+        MiqdamWordmark(size: 32.sp),
         SizedBox(height: 6.h),
         Text(
           context.tr('professional_vehicle_diagnostics'),

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 
 /// Status / accent tone shared by chips, icon badges, lamps and progress
-/// bars — the soft-tinted look of the MyCar presentation design.
+/// bars — the soft-tinted look of the Miqdam Car design.
 enum KitTone {
   ok,
   cyan,
@@ -39,20 +39,20 @@ enum KitTone {
 }
 
 /// Screen backgrounds used by the design: solid near-black for data screens,
-/// navy → black for "flow" screens (mode selection, connection, roadside).
+/// deep indigo → ink for "flow" screens (mode selection, connection, roadside).
 abstract final class KitColors {
   KitColors._();
 
-  static const Color screen = AppColors.backgroundDark; // #0D0D0D
-  static const Color card = AppColors.surfaceDark; // #1C1B1F
-  static const Color raised = AppColors.surfaceDarkElevated; // #2D2D30
+  static const Color screen = AppColors.backgroundDark; // #0C0B12
+  static const Color card = AppColors.surfaceDark; // #17151F
+  static const Color raised = AppColors.surfaceDarkElevated; // #25222F
   static const Color line = AppColors.border; // white 10%
   static const Color track = AppColors.surfaceDarkElevated;
-  static const Color navBar = Color(0xFF151518);
+  static const Color navBar = Color(0xFF13111A);
 
   static const LinearGradient navy = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [AppColors.backgroundDarkBlue, AppColors.backgroundDark],
+    colors: [AppColors.backgroundDeep, AppColors.backgroundDark],
   );
 }
