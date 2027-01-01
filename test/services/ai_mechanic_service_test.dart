@@ -7,7 +7,8 @@ import 'package:mycar/core/services/ai_mechanic_service.dart';
 
 /// Answers every request with [status] and [body], and keeps the request.
 class _Adapter implements HttpClientAdapter {
-  _Adapter(this.status, this.body);
+  _Adapter(this.status, this.body, {this.json = false});
+  final bool json;
   final int status;
   final String body;
   RequestOptions? last;
@@ -25,7 +26,9 @@ class _Adapter implements HttpClientAdapter {
       body,
       status,
       headers: {
-        Headers.contentTypeHeader: ['text/event-stream'],
+        Headers.contentTypeHeader: [
+          json ? Headers.jsonContentType : 'text/event-stream',
+        ],
       },
     );
   }
@@ -196,5 +199,49 @@ void main() {
       });
       expect((adapter.sent! as Map)['scanned'], false);
     });
+  });
+
+  group('a recorded question', () {
+    test('is uploaded with the language and codes; the words come back', () async {
+      final adapter = _Adapter(200, '{"text":" كود P0301 "}', json: true);
+      final s = AiMechanicService(
+        Dio(BaseOptions(baseUrl: 'https://api.test'))
+          ..httpClientAdapter = adapter,
+      );
+      final text = await s.transcribe(
+        Uint8List.fromList([1, 2, 3]),
+        language: 'ar',
+        codes: ['P0301', '480A12'],
+      );
+      expect(text, 'كود P0301');
+      expect(adapter.last!.path, '/ai-mechanic/transcribe');
+      final form = adapter.sent! as FormData;
+      expect(Map.fromEntries(form.fields), {
+        'language': 'ar',
+        'codes': 'P0301,480A12',
+      });
+      final audio = form.files.single;
+      expect(audio.key, 'audio');
+      expect(audio.value.length, 3);
+      expect(audio.value.contentType.toString(), 'audio/mp4');
+    });
+
+    for (final (status, failure) in [
+      (503, AiFailure.notConfigured),
+      (429, AiFailure.rateLimited),
+      (401, AiFailure.signedOut),
+      // A server from before voice was added.
+      (404, AiFailure.unavailable),
+    ]) {
+      test('HTTP $status is $failure', () {
+        final (s, _) = service(status, '{}');
+        expect(
+          s.transcribe(Uint8List(1), language: 'en'),
+          throwsA(
+            isA<AiMechanicException>().having((e) => e.failure, 'failure', failure),
+          ),
+        );
+      });
+    }
   });
 }

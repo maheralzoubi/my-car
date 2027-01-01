@@ -115,6 +115,7 @@ void main() {
     expect(asked, [ImageSource.gallery]);
 
     await tester.enterText(find.byType(TextField), 'Orange light, is it safe?');
+    await tester.pump();
     await tester.tap(find.byTooltip(tr('ai_send')));
     await tester.pump();
     expect(service.calls.single.single.text, 'Orange light, is it safe?');
@@ -130,9 +131,9 @@ void main() {
     await tester.tap(find.byTooltip(tr('ai_photo_remove')));
     await tester.pump();
     expect(find.byKey(const ValueKey('ai-attached-photo')), findsNothing);
-    // Nothing to send now.
-    await tester.tap(find.byTooltip(tr('ai_send')));
-    await tester.pump();
+    // Nothing to send now: the button is the microphone again.
+    expect(find.byTooltip(tr('ai_send')), findsNothing);
+    expect(find.byTooltip(tr('ai_voice_ask')), findsOneWidget);
     expect(service.calls, isEmpty);
     await unmount(tester);
   });

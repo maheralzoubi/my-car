@@ -274,7 +274,16 @@ abstract class OBDAdapter {
   void startLiveData();
   void stopLiveData();
 
+  ///
+  /// Throws when a car without modes 03 / 07 withheld its faults: an empty
+  /// list must only ever mean "no faults".
   Future<List<String>> getDtcs();
+
+  /// Whether the connected car answers standard OBD-II (J1979 mode 01, or
+  /// its UDS successor J1979-2). False for a car reached only through its
+  /// own modules — many EVs: no live readings, but its modules' faults and
+  /// VIN can still be read.
+  bool get sharesStandardObd;
   Future<bool> clearDtcs();
 
   /// Snapshot of sensor values captured by the ECU when a fault occurred.
@@ -346,6 +355,18 @@ abstract class OBDAdapter {
   /// second step. Read-only throughout, but it talks to hundreds of IDs:
   /// only ever started by the user, with the car parked.
   Future<List<DiscoveredModule>> discoverModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  });
+
+  /// Asks GM's diagnostic nodes (0x241–0x25F) whether a module is there
+  /// (`3E`, TesterPresent, which changes nothing), and asks each one that
+  /// answered for its address (`1A B0`) and its faults (`A9 81 FF`), all
+  /// kept raw: how GM's modules answer is learnt from the car. Read-only.
+  /// Only for a car whose VIN says GM ([VehicleProfile.isGmVin]): on other
+  /// makers these IDs carry live traffic. Null when the adapter cannot
+  /// address single modules.
+  Future<List<GmModuleProbe>?> probeGmModules({
     void Function(int done, int total)? onProgress,
     bool Function()? shouldStop,
   });
@@ -456,6 +477,21 @@ class ProductionOBDAdapter implements OBDAdapter {
   // support bitmap so the first poll doesn't have to ask for it again.
   String _protocolReply = '';
 
+  // The car speaks OBDonUDS (SAE J1979-2, new cars from ~2023, required in
+  // the US from model year 2027): PID xx is read as `22 F4xx`, and modes
+  // 01–0A do not exist.
+  bool _obdOnUds = false;
+
+  // See [sharesStandardObd].
+  bool _standardObd = true;
+
+  @override
+  bool get sharesStandardObd => _standardObd;
+
+  // The computers that answered when standard OBD-II did not: asked for
+  // their faults one by one ([_udsDtcs]).
+  List<ModuleAddress> _udsEcus = const [];
+
   // Mode 01 support bitmaps by range base (0x00 / 0x20 / 0x40), merged over
   // every ECU that answered: bit 31 = PID base+1 … bit 0 = base+0x20. A null
   // value means the reply could not be parsed, so every PID of that range
@@ -492,6 +528,9 @@ class ProductionOBDAdapter implements OBDAdapter {
     _stalePrompt = false;
     _protocolReply = '';
     _pidSupport = null;
+    _obdOnUds = false;
+    _standardObd = true;
+    _udsEcus = const [];
     _pidTimeouts.clear();
     _answeredPolls = 0;
     // A different car may be on the other end now: never let the previous
@@ -615,23 +654,104 @@ class ProductionOBDAdapter implements OBDAdapter {
     _canLinkProtocol = null;
     if (!can.ok) {
       final auto = await _tryProtocol('0', timeout: 20000);
-      if (!auto.ok) await _throwEcuSilent(can.reply, auto.reply);
+      if (!auto.ok) await _connectWithoutMode01(can.reply, auto.reply);
     }
 
     _initPhase = false;
   }
 
-  /// Neither protocol 6 nor the auto search got a 0100 answer: work out why
-  /// from their replies ([classifySilentEcu]) and throw.
-  Future<Never> _throwEcuSilent(String canReply, String autoReply) async {
-    final version = identifyOnFailure
-        ? _atReply('ATI', await _sendAT('ATI', timeout: 1500))
-        : null;
+  /// Neither protocol 6 nor the auto search got a 0100 answer. When the
+  /// car is demonstrably awake ([classifySilentEcu]) or refused mode 01
+  /// outright, it may still talk another way: OBDonUDS on a new car, or
+  /// only its own modules on an EV. Throws when nothing answers either.
+  Future<void> _connectWithoutMode01(String canReply, String autoReply) async {
     final reason = await classifySilentEcu(
       canReply,
       autoReply,
       readVoltage: _adapterVoltage,
     );
+    // "7F 01 xx": a computer is there and has no mode 01.
+    final refused = '$canReply\n$autoReply'
+        .toUpperCase()
+        .replaceAll(' ', '')
+        .contains('7F01');
+    if (refused || reason == OBDFailureReason.noStandardObdData) {
+      if (await _tryObdOnUds() || await _tryModulesOnly()) return;
+    }
+    await _throwEcuSilent(reason);
+  }
+
+  /// `22 F400` is J1979-2's "which PIDs do you have", the same bitmap as
+  /// 0100. Asked on both CAN widths.
+  Future<bool> _tryObdOnUds() async {
+    for (final p in const ['6', '7']) {
+      await _sendAT('ATSP$p', timeout: 2000);
+      _obdOnUds = true;
+      final r = await _askPid('0100', timeout: 2000);
+      if (_bytes(r, '4100').length >= 4) {
+        _useCan(p);
+        _protocolReply = r;
+        _udsEcus = p == '6'
+            ? const [ModuleAddress(0x7E0, 0x7E8), ModuleAddress(0x7E1, 0x7E9)]
+            : const [
+                ModuleAddress.normalFixed(0x10),
+                ModuleAddress.normalFixed(0x18),
+              ];
+        _log.event('OBDonUDS car: PIDs read with 22 F4xx');
+        return true;
+      }
+      _obdOnUds = false;
+    }
+    return false;
+  }
+
+  /// Looks for any computer at the standard powertrain addresses with a
+  /// TesterPresent, which changes nothing. An EV's drive and battery
+  /// computers usually sit there, silent to OBD-II but not to this.
+  Future<bool> _tryModulesOnly() async {
+    await _sendAT('ATSP6', timeout: 2000);
+    _useCan('6');
+    final found = <ModuleAddress>[];
+    await _withModules((request) async {
+      for (final probe in [
+        for (var id = 0x7E0; id <= 0x7E7; id++) ModuleAddress.probe(id),
+        for (final t in const [0x10, 0x18, 0x28, 0x60])
+          ModuleAddress.probe29(t),
+      ]) {
+        final lines = await request(probe, '3E00');
+        if (lines == null) return; // the adapter cannot address modules
+        for (final (id, payload) in _probeReplies(lines, probe.is29Bit)) {
+          if (!DiscoveredModule.answersProbe(payload)) continue;
+          found.add(ModuleAddress(probe.request, id));
+          break;
+        }
+      }
+    }, capture: 'silent-car');
+    if (found.isEmpty) {
+      _can11 = null;
+      return false;
+    }
+    _standardObd = false;
+    _udsEcus = found;
+    // No mode 01 at all: nothing to poll but the adapter's own voltage.
+    _pidSupport = {0x00: 0, 0x20: 0, 0x40: 0};
+    _log.event(
+      'No standard OBD-II, but ${found.length} computer(s) answer: '
+      '${found.map((a) => a.requestHex).join(', ')}',
+    );
+    return true;
+  }
+
+  void _useCan(String protocol) {
+    _can11 = protocol == '6' ? true : null;
+    _canLinkProtocol = protocol;
+  }
+
+  /// Nothing answered at all, for [reason]: throw it.
+  Future<Never> _throwEcuSilent(OBDFailureReason reason) async {
+    final version = identifyOnFailure
+        ? _atReply('ATI', await _sendAT('ATI', timeout: 1500))
+        : null;
     if (reason == OBDFailureReason.noStandardObdData) {
       throw OBDConnectException(
         reason,
@@ -911,6 +1031,18 @@ class ProductionOBDAdapter implements OBDAdapter {
 
   // ── OBD PIDs ───────────────────────────────────────────────────────────────
 
+  /// Sends mode 01 request [pid] ('010C') in whatever form this car takes
+  /// it, and returns the reply in mode 01 form ('410C…'). An OBDonUDS car
+  /// is asked `22 F40C`: J1979-2 keeps each PID's number and scaling and
+  /// only changes the envelope around it.
+  Future<String> _askPid(String pid, {required int timeout}) async {
+    if (!_obdOnUds) return _sendAT(pid, timeout: timeout);
+    final r = await _sendAT('22F4${pid.substring(2)}', timeout: timeout);
+    return _lines(r)
+        .map((l) => l.replaceFirst('62F4', '41').replaceFirst('7F22', '7F01'))
+        .join('\r');
+  }
+
   /// Live-data request; PIDs the support bitmaps rule out are not sent at
   /// all (each would cost a full NO DATA timeout, ~0.2–0.3 s on K-line).
   Future<String> _query(String pid, {int timeout = 2000}) async {
@@ -919,7 +1051,7 @@ class ProductionOBDAdapter implements OBDAdapter {
     // Each attempt costs the timeout plus a resync, so after two misses in
     // a row stop asking for the rest of this connection.
     if ((_pidTimeouts[pid] ?? 0) >= 2) return '';
-    final r = await _sendAT(pid, timeout: timeout);
+    final r = await _askPid(pid, timeout: timeout);
     _pidTimeouts[pid] = r.isEmpty ? (_pidTimeouts[pid] ?? 0) + 1 : 0;
     return r;
   }
@@ -962,8 +1094,26 @@ class ProductionOBDAdapter implements OBDAdapter {
         support[base] = 0; // range not advertised → nothing there
       } else {
         final hdr = base.toRadixString(16).padLeft(2, '0').toUpperCase();
-        support[base] = _bitmapOf(await _sendAT('01$hdr', timeout: 2000), base);
+        support[base] = _bitmapOf(await _askPid('01$hdr', timeout: 2000), base);
       }
+    }
+    // Newer cars moved some readings to two-sensor PIDs in higher ranges
+    // ([_alternatePids]). Only worth asking about when the usual PID is
+    // missing, so most cars are not asked anything extra.
+    bool lacks(int pid) =>
+        support[0x00] != null &&
+        support[0x00]! >> (0x20 - pid) & 1 == 0;
+    var prev = support[0x40];
+    for (final (base, wanted) in [
+      (0x60, lacks(0x05) || lacks(0x0F) || lacks(0x0B)),
+      (0x80, lacks(0x0B)),
+    ]) {
+      if (!wanted || prev == null || prev & 1 == 0) break;
+      final hdr = base.toRadixString(16).toUpperCase();
+      prev = support[base] = _bitmapOf(
+        await _askPid('01$hdr', timeout: 2000),
+        base,
+      );
     }
     return support;
   }
@@ -998,11 +1148,29 @@ class ProductionOBDAdapter implements OBDAdapter {
   }
 
   Future<double?> _coolant() async {
+    if (_useAlternate(0x05, 0x67)) return _sensorPairTemp('67');
     final b = _bytes(await _query('0105'), '4105');
     return b.isNotEmpty ? (b[0] - 40).toDouble() : null;
   }
 
+  /// [pid] is not on this car but [alternate], a newer PID for the same
+  /// reading, is.
+  bool _useAlternate(int pid, int alternate) =>
+      !_pidSupported(pid) && _pidAdvertised(alternate);
+
+  /// PIDs 67 (coolant) and 68 (intake air): byte A says which sensors are
+  /// fitted, bit 0 being the first, whose value is byte B − 40 (°C).
+  Future<double?> _sensorPairTemp(String pid) async {
+    final b = _bytes(await _query('01$pid', timeout: 1000), '41$pid');
+    return b.length >= 2 && b[0] & 1 == 1 ? (b[1] - 40).toDouble() : null;
+  }
+
   Future<double?> _throttle() async {
+    // PID 0147 = absolute throttle position B, same scaling as 0111.
+    if (_useAlternate(0x11, 0x47)) {
+      final b = _bytes(await _query('0147', timeout: 1000), '4147');
+      return b.isNotEmpty ? b[0] * 100 / 255 : null;
+    }
     final b = _bytes(await _query('0111', timeout: 1000), '4111');
     return b.isNotEmpty ? b[0] * 100 / 255 : null;
   }
@@ -1044,7 +1212,7 @@ class ProductionOBDAdapter implements OBDAdapter {
       if (!_pidSupported(int.parse(pid.substring(2), radix: 16))) {
         return const [];
       }
-      return _bytes(await _sendAT(pid, timeout: 1500), '41${pid.substring(2)}');
+      return _bytes(await _askPid(pid, timeout: 1500), '41${pid.substring(2)}');
     }
 
     int? one(List<int> b) => b.isNotEmpty ? b[0] : null;
@@ -1085,6 +1253,67 @@ class ProductionOBDAdapter implements OBDAdapter {
       );
       out = found;
     });
+    return out;
+  }
+
+  @override
+  Future<List<GmModuleProbe>?> probeGmModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    if (!_connected) return null;
+    const last = 0x1F;
+    List<GmModuleProbe>? out;
+    await _withModules((request) async {
+      final found = <GmModuleProbe>[];
+      // This node's frames only (0x54n / 0x64n): the filter lets a few
+      // other IDs through.
+      List<String> mine(List<String> lines, int node) {
+        final ids = {
+          0x540 + node,
+          0x640 + node,
+        }.map((i) => i.toRadixString(16).toUpperCase());
+        return [
+          for (final l in lines)
+            if (l.length > 3 && ids.contains(l.substring(0, 3))) l,
+        ];
+      }
+
+      for (var node = 1; node <= last; node++) {
+        if (shouldStop?.call() ?? false) break;
+        final a = ModuleAddress.gm(node);
+        final presence = await request(a, '3E');
+        if (presence == null) return; // the adapter cannot address modules
+        onProgress?.call(node, last);
+        final own = mine(presence, node);
+        if (!GmModuleProbe.answers(own, node)) continue;
+
+        final address = mine(await request(a, '1AB0') ?? const [], node);
+        final faults = mine(await request(a, 'A981FF') ?? const [], node);
+        // Again with the ELM's ISO-TP formatting off: a fault sent as a
+        // bare frame (no length byte) is only seen this way. The length
+        // byte (03) is then ours to send.
+        var faultsRaw = const <String>[];
+        if (_isOk(await _sendNow('ATCAF0', 1500))) {
+          try {
+            faultsRaw = mine(await request(a, '03A981FF') ?? const [], node);
+          } finally {
+            await _sendNow('ATCAF1', 1500);
+          }
+        }
+        found.add(
+          GmModuleProbe(
+            node: node,
+            presence: own,
+            address: address,
+            faults: faults,
+            faultsRaw: faultsRaw,
+          ),
+        );
+      }
+      out = found;
+    }, capture: 'gm-probe');
+    _log.event('GM probe: ${out?.length ?? 0} node(s) answered');
     return out;
   }
 
@@ -1180,12 +1409,16 @@ class ProductionOBDAdapter implements OBDAdapter {
 
   Future<double?> _o2B2S1() async {
     // PID 0118 = O2 sensor bank 2 sensor 1 (V6/V8 engines only).
-    final b = _bytes(await _query('0118', timeout: 800), '4118');
+    // Cars that describe their sensors with PID 1D rather than 13 (up to
+    // four banks of two) have bank 2 sensor 1 on 0116 instead.
+    final pid = _pidAdvertised(0x1D) && !_pidAdvertised(0x13) ? '16' : '18';
+    final b = _bytes(await _query('01$pid', timeout: 800), '41$pid');
     return b.isNotEmpty ? b[0] / 200.0 : null;
   }
 
   Future<double?> _intakeAirTemp() async {
     // PID 010F = Intake air temperature. Formula: A - 40 (°C).
+    if (_useAlternate(0x0F, 0x68)) return _sensorPairTemp('68');
     final b = _bytes(await _query('010F', timeout: 800), '410F');
     return b.isNotEmpty ? (b[0] - 40).toDouble() : null;
   }
@@ -1195,6 +1428,13 @@ class ProductionOBDAdapter implements OBDAdapter {
     // At idle on naturally-aspirated engine: ~30–45 kPa (vacuum).
     // At wide-open throttle: close to barometric (~100 kPa).
     // On turbocharged engines: can exceed 100 kPa (boost).
+    if (_useAlternate(0x0B, 0x87)) {
+      // PID 0187: byte A = fitted sensors, bytes B,C = sensor 1 / 32 kPa.
+      final b = _bytes(await _query('0187', timeout: 800), '4187');
+      return b.length >= 3 && b[0] & 1 == 1
+          ? (b[1] * 256 + b[2]) / 32.0
+          : null;
+    }
     final b = _bytes(await _query('010B', timeout: 800), '410B');
     return b.isNotEmpty ? b[0].toDouble() : null;
   }
@@ -1226,8 +1466,14 @@ class ProductionOBDAdapter implements OBDAdapter {
   Future<double?> _fuelRailPressure() async {
     // PID 0123 = Fuel rail gauge pressure (diesel common rail / GDI).
     // Formula: (A*256 + B) * 10 → kPa. Diesel idle ~25–35 MPa.
-    if (!_pidAdvertised(0x23)) return null;
-    final b = _bytes(await _query('0123', timeout: 800), '4123');
+    // PID 0159 = the same as an absolute pressure, same scaling.
+    final pid = _pidAdvertised(0x23)
+        ? '23'
+        : _pidAdvertised(0x59)
+        ? '59'
+        : null;
+    if (pid == null) return null;
+    final b = _bytes(await _query('01$pid', timeout: 800), '41$pid');
     return b.length >= 2 ? (b[0] * 256 + b[1]) * 10.0 : null;
   }
 
@@ -1235,8 +1481,14 @@ class ProductionOBDAdapter implements OBDAdapter {
     // PID 0149 = Accelerator pedal position D. Formula: A*100/255 (%).
     // Diesels often have no throttle plate (no 0111), so this is their
     // driver-demand signal. Raw sensor value: rarely reads 0 % at rest.
-    if (!_pidAdvertised(0x49)) return null;
-    final b = _bytes(await _query('0149', timeout: 800), '4149');
+    // PID 015A = relative pedal position, on cars without 0149.
+    final pid = _pidAdvertised(0x49)
+        ? '49'
+        : _pidAdvertised(0x5A)
+        ? '5A'
+        : null;
+    if (pid == null) return null;
+    final b = _bytes(await _query('01$pid', timeout: 800), '41$pid');
     return b.isNotEmpty ? b[0] * 100 / 255 : null;
   }
 
@@ -1272,6 +1524,15 @@ class ProductionOBDAdapter implements OBDAdapter {
     OBDReading.timingAdvance: 0x0E,
   };
 
+  /// Newer PIDs that stand in for a reading's usual one when the car
+  /// lacks it.
+  static const _alternatePids = <OBDReading, int>{
+    OBDReading.coolantTemp: 0x67,
+    OBDReading.intakeAirTemp: 0x68,
+    OBDReading.map: 0x87,
+    OBDReading.throttle: 0x47,
+  };
+
   /// The support bitmaps already say the car has no such PID, so [r] is
   /// never requested. Battery voltage is never ruled out here: without PID
   /// 0142 it comes from the adapter (ATRV).
@@ -1279,9 +1540,16 @@ class ProductionOBDAdapter implements OBDAdapter {
     OBDReading.batteryVoltage => false,
     OBDReading.lambdaB1S1 =>
       _pidAdvertised(0x14) || !(_pidAdvertised(0x24) || _pidAdvertised(0x34)),
-    OBDReading.fuelRailPressure => !_pidAdvertised(0x23),
-    OBDReading.acceleratorPedal => !_pidAdvertised(0x49),
-    _ => !_pidSupported(_readingPids[r]!),
+    OBDReading.fuelRailPressure =>
+      !_pidAdvertised(0x23) && !_pidAdvertised(0x59),
+    OBDReading.acceleratorPedal =>
+      !_pidAdvertised(0x49) && !_pidAdvertised(0x5A),
+    OBDReading.o2B2S1 when _pidAdvertised(0x1D) && !_pidAdvertised(0x13) =>
+      !_pidSupported(0x16),
+    _ =>
+      !_pidSupported(_readingPids[r]!) &&
+          !(_alternatePids.containsKey(r) &&
+              _pidAdvertised(_alternatePids[r]!)),
   };
 
   // ── Live data ──────────────────────────────────────────────────────────────
@@ -1381,6 +1649,7 @@ class ProductionOBDAdapter implements OBDAdapter {
   @override
   Future<List<String>> getDtcs() async {
     if (!_connected) return [];
+    if (_obdOnUds || !_standardObd) return _udsDtcs();
 
     // Mode 03 — confirmed stored codes (MIL is ON for these).
     final r03 = await _sendAT('03', timeout: 10000);
@@ -1400,9 +1669,55 @@ class ProductionOBDAdapter implements OBDAdapter {
     return [...confirmed, ...uniquePending];
   }
 
+  /// Faults of a car without modes 03 / 07, asked of each computer that
+  /// answered ([_udsEcus]) with UDS 19 02. Throws when none would say, or
+  /// when the ones that did are clean but another kept its faults to
+  /// itself: that car is not known to be fault-free.
+  Future<List<String>> _udsDtcs() async {
+    final codes = <String>[];
+    var read = false;
+    var withheld = false;
+    await _withModules((request) async {
+      for (final a in _udsEcus) {
+        final payloads = await request(a, Uds.readDtcsRequest);
+        if (payloads == null) return;
+        final lists = payloads.map(Uds.parseDtcs).nonNulls.toList();
+        if (lists.isEmpty) {
+          // An OBDonUDS car's ECUs are the standard pair, not ones seen to
+          // answer: silence there only means the car has no second one.
+          if (payloads.isNotEmpty || !_standardObd) withheld = true;
+          continue;
+        }
+        read = true;
+        lists.forEach(codes.addAll);
+      }
+    });
+    if (!read || (withheld && codes.isEmpty)) {
+      throw StateError('Not every computer gave its fault codes');
+    }
+    final confirmed = {
+      for (final c in codes)
+        if (!c.startsWith('~')) c,
+    };
+    return {
+      ...confirmed,
+      for (final c in codes)
+        if (c.startsWith('~') && !confirmed.contains(c.substring(1))) c,
+    }.toList();
+  }
+
   @override
   Future<bool> clearDtcs() async {
     if (!_connected) return false;
+    if (!_standardObd) return false; // no standard way to ask this car
+    if (_obdOnUds) {
+      // J1979-2: ClearDiagnosticInformation, group FFFF33 = emissions.
+      final lines = _lines(await _sendAT('14FFFF33', timeout: 5000));
+      final refused = lines.any(
+        (l) => l.startsWith('7F14') && !l.startsWith('7F1478'),
+      );
+      return !refused && lines.any((l) => l.startsWith('54'));
+    }
     final r = await _sendAT('04', timeout: 5000);
     return _clearAccepted(r);
   }
@@ -1428,9 +1743,10 @@ class ProductionOBDAdapter implements OBDAdapter {
   @override
   Future<String?> getVin() async {
     if (!_connected) return null;
-    final r = await _sendAT('0902', timeout: 6000);
-    final vin = _parseVin(r);
-    if (vin != null) return vin;
+    if (_standardObd && !_obdOnUds) {
+      final vin = _parseVin(await _sendAT('0902', timeout: 6000));
+      if (vin != null) return vin;
+    }
     // Mode 09 is an emissions-market requirement (US, EU): many cars sold
     // in the Gulf never implement it, and without a VIN the maker is
     // unknown, so every module scan and command quietly stays off. The
@@ -1442,10 +1758,20 @@ class ProductionOBDAdapter implements OBDAdapter {
   Future<String?> _vinFromEngine() async {
     String? vin;
     await _withModules((request) async {
-      const engine = ModuleAddress(0x7E0, 0x7E8);
-      for (final (ask, head) in const [
-        ('22F190', '62F190'),
-        ('1A90', '5A90'),
+      // A Honda-style 29-bit car has its engine there, not at 7E0.
+      final engines = [
+        if (_udsEcus.isNotEmpty)
+          ..._udsEcus
+        else if (_can11 != true && _canLinkProtocol == '7')
+          const ModuleAddress.normalFixed(0x10)
+        else
+          const ModuleAddress(0x7E0, 0x7E8),
+      ];
+      for (final (engine, ask, head) in [
+        for (final e in engines) ...[
+          (e, '22F190', '62F190'),
+          (e, '1A90', '5A90'),
+        ],
       ]) {
         final payloads = await request(engine, ask);
         if (payloads == null) return; // the adapter cannot address it
@@ -1800,6 +2126,7 @@ class ProductionOBDAdapter implements OBDAdapter {
         if (name == null) return;
         final part = await request(a, Uds.readDidRequest(0xF187)) ?? [];
         final count = await request(a, '1901FF') ?? [];
+        final (faults, via) = await _discoverFaults(request, a);
         identified.add(
           m.identified(
             systemName: DiscoveredModule.text(
@@ -1809,12 +2136,35 @@ class ProductionOBDAdapter implements OBDAdapter {
               part.map((p) => Uds.didData(p, 0xF187)).nonNulls.firstOrNull,
             ),
             dtcCountReply: count.firstOrNull,
+            faults: faults,
+            faultsVia: via,
           ),
         );
       }
     });
     // A module the second pass never reached keeps what the sweep found.
     return [...identified, ...found.skip(identified.length)];
+  }
+
+  /// The faults of a module of unknown make, tried in the three ways
+  /// modules are known to give them: UDS 19 02 (in the extended session
+  /// when the default one refuses), then the two KWP reads. A module that
+  /// says nothing at all to the first is not asked the rest. Null = it
+  /// would not say. Every request here is a read.
+  Future<(List<String>?, DtcFallback?)> _discoverFaults(
+    Future<List<String>?> Function(ModuleAddress, String) request,
+    ModuleAddress a,
+  ) async {
+    final first = await _askOrExtended(request, a, Uds.readDtcsRequest);
+    if (first == null || first.isEmpty) return (null, null);
+    final uds = first.map(Uds.parseDtcs).nonNulls.firstOrNull;
+    if (uds != null) return (uds, null);
+    for (final fb in const [DtcFallback.toyotaKwp, DtcFallback.kwpByStatus]) {
+      final kwp = await request(a, fb.read) ?? const <String>[];
+      final codes = kwp.map(fb.parse).nonNulls.firstOrNull;
+      if (codes != null) return (codes, fb);
+    }
+    return (null, null);
   }
 
   /// The frames in a headers-on probe answer: CAN ID and single-frame

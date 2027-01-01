@@ -139,6 +139,13 @@ void main() {
             expect(a.requestHex, hasLength(8));
             continue;
           }
+          if (a.request >= 0x7E0 && a.request <= 0x7EF) {
+            // Only the gearbox may sit in the OBD-II range, at the pair ISO
+            // 15765-4 gives the second emission ECU — never the engine's.
+            expect((a.request, a.response), (0x7E1, 0x7E9), reason: p.id);
+            expect(p.modules[VehicleModule.transmission], a, reason: p.id);
+            continue;
+          }
           for (final id in [a.request, a.response]) {
             // Most makers keep diagnostics in 0x600–0x7FF; Mitsubishi's
             // newer modules answer as low as 0x484.
@@ -187,6 +194,8 @@ void main() {
             // extended-addressing setup the others do not.
             'ATSH750', 'ATCRA758', 'ATCEA40',
             'ATFCSH750', 'ATFCSD40300000', 'ATFCSM1', 'ATH1', '19020D',
+            // The gearbox is normally addressed again: all that is undone.
+            'ATSH7E1', 'ATCRA7E9', 'ATH0', 'ATCEA', 'ATFCSM0', '19020D',
             'ATH0', 'ATFCSM0', 'ATCEA', 'ATAR', 'ATSH7DF',
             ...released,
           ]);
@@ -196,6 +205,7 @@ void main() {
             VehicleModule.steering,
             VehicleModule.cluster,
             VehicleModule.body,
+            VehicleModule.transmission,
           ]);
           expect(results[0].status, ModuleScanStatus.read);
           expect(results[0].dtcs, ['C0035', '~C1201']);
@@ -1142,6 +1152,71 @@ void main() {
     });
   });
 
+  group('probeGmModules', () {
+    // A 2012 Tahoe-like GM car: one module at node 0x41 (request 241,
+    // single frames back on 541); every other node is silent.
+    SimCar gmCar() => SimCar(
+      protocol: '6',
+      responses: const {'0100': '41 00 08 18 00 00', ..._noCodes},
+      modules: const {
+        '241': SimModule('541', {
+          '3E': '7E',
+          '1AB0': '5A B0 40',
+          'A981FF': '7F A9 12',
+        }),
+      },
+    );
+
+    test('asks only GM nodes 241–25F, keeps what the answering one says '
+        'raw, and puts the link back for live data', () {
+      sim(gmCar(), (rig) {
+        final progress = <int>[];
+        final found = rig.drive(
+          rig.adapter.probeGmModules(onProgress: (d, _) => progress.add(d)),
+        )!;
+        expect(found, hasLength(1));
+        final m = found.single;
+        expect(m.node, 0x01);
+        expect(m.requestHex, '241');
+        expect(m.presence.single, startsWith('541'));
+        expect(m.address.join(), contains('5AB040'));
+        expect(m.faults.join(), contains('7FA912'));
+        expect(m.summary, contains('node 01 (241)'));
+        expect(progress.last, 0x1F);
+
+        final probed = rig.elm.probedHeaders
+            .where((h) => h.length == 3)
+            .map((h) => int.parse(h, radix: 16))
+            .toSet();
+        expect(probed, {for (var n = 1; n <= 0x1F; n++) 0x240 + n});
+
+        expect(rig.elm.header, '7DF');
+        expect(rig.elm.headers, isFalse);
+        expect(rig.elm.canFilter, isNull);
+      });
+    });
+
+    test('stops between nodes when asked', () {
+      sim(gmCar(), (rig) {
+        var asked = 0;
+        final found = rig.drive(
+          rig.adapter.probeGmModules(shouldStop: () => ++asked > 3),
+        )!;
+        expect(found, hasLength(1)); // node 01 answered before the stop
+        final probed = rig.elm.probedHeaders.where((h) => h.length == 3);
+        expect(probed.toSet().length, lessThanOrEqualTo(3));
+      });
+    });
+
+    test('a GM VIN is recognised; other makers are not', () {
+      expect(VehicleProfile.isGmVin('1GNSKBE07CR123456'), isTrue); // Tahoe
+      expect(VehicleProfile.isGmVin('1GKS2CE02CR123456'), isTrue); // Yukon
+      expect(VehicleProfile.isGmVin('WBA6A0C50ED000001'), isFalse);
+      expect(VehicleProfile.isGmVin('JTDKN3DU0A0123456'), isFalse);
+      expect(VehicleProfile.isGmVin(null), isFalse);
+    });
+  });
+
   group('discoverModules', () {
     SimCar unknownCar() => SimCar(
       protocol: '6',
@@ -1505,8 +1580,11 @@ void main() {
       expect(m[VehicleModule.cluster]!.request, 0x714); // VCDS 17
       expect(m[VehicleModule.steering]!.request, 0x712); // VCDS 44
       expect(m[VehicleModule.body]!.request, 0x70E); // VCDS 09, never 0x746
-      for (final a in m.values) {
+      for (final e in m.entries) {
+        final a = e.value;
         expect(a.request, isNot(0x746));
+        // The gearbox is on the standard OBD-II pair instead.
+        if (e.key == VehicleModule.transmission) continue;
         // Response is request + 0x6A throughout the body/chassis range.
         expect(a.response, a.request + 0x6A);
       }

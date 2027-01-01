@@ -12,6 +12,7 @@ class PrePurchaseReport {
     this.vin,
     this.makerId,
     this.engineCodes = const [],
+    this.codesUnread = false,
     this.modules = const [],
     this.readiness,
     this.clearInfo = const ClearInfo(),
@@ -27,6 +28,10 @@ class PrePurchaseReport {
 
   /// Standard scan, pending ones with a leading '~'.
   final List<String> engineCodes;
+
+  /// The standard scan got no answer at all: [engineCodes] being empty says
+  /// nothing about the car.
+  final bool codesUnread;
 
   /// Modules read on their own address (empty when the maker has no
   /// profile).
@@ -53,6 +58,7 @@ class PrePurchaseReport {
   /// wrong.
   List<PpFinding> get findings {
     final out = <PpFinding>[];
+    if (codesUnread) out.add(const PpFinding(PpLevel.warn, 'pp_f_unread'));
     if (clearInfo.recentlyCleared) {
       out.add(PpFinding(PpLevel.crit, 'pp_f_cleared', {
         'km': '${clearInfo.distanceKm ?? '—'}',

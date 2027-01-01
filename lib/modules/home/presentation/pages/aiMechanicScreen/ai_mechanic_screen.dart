@@ -8,7 +8,10 @@ import 'package:image_picker/image_picker.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/ai_code_lookup.dart';
 import '../../../../../core/services/ai_mechanic_service.dart';
+import '../../../../../core/services/ai_voice.dart';
+import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
 
@@ -44,6 +47,8 @@ class AiMechanicScreen extends StatefulWidget {
     this.service,
     this.startWithPhoto = false,
     this.pickPhoto,
+    this.recorder,
+    this.speaker,
   });
 
   /// Route name, so the bubble knows when the chat is already open.
@@ -73,12 +78,22 @@ class AiMechanicScreen extends StatefulWidget {
   /// Defaults to the image picker (camera or gallery).
   final AiPhotoPicker? pickPhoto;
 
+  /// Default to the phone's microphone and voices.
+  final AiVoiceRecorder? recorder;
+  final AiSpeaker? speaker;
+
   @override
   State<AiMechanicScreen> createState() => _AiMechanicScreenState();
 }
 
-class _AiMechanicScreenState extends State<AiMechanicScreen> {
+/// Where a spoken question is on its way to being asked.
+enum _Voice { idle, starting, listening, transcribing }
+
+class _AiMechanicScreenState extends State<AiMechanicScreen>
+    with WidgetsBindingObserver {
   late final AiMechanicService _service = widget.service ?? AiMechanicService();
+  late final AiVoiceRecorder _recorder = widget.recorder ?? AiVoiceRecorder();
+  late final AiSpeaker _speaker = widget.speaker ?? AiSpeaker();
   final _input = TextEditingController();
   final _scroll = ScrollController();
 
@@ -93,7 +108,17 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
   /// A photo waiting to go with the next question.
   AiPhoto? _attached;
 
-  bool get _busy => _reply != null;
+  /// Looking up the codes a question names, before it is sent.
+  bool _lookingUp = false;
+
+  _Voice _voice = _Voice.idle;
+  Duration _listened = Duration.zero;
+  Timer? _clock;
+
+  /// The turn being read aloud.
+  int? _speaking;
+
+  bool get _busy => _reply != null || _lookingUp;
 
   int get _photosSent => _history.where((t) => t.photo != null).length;
 
@@ -131,6 +156,7 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.startWithPhoto) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _attachPhoto();
@@ -155,32 +181,182 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clock?.cancel();
+    unawaited(_recorder.cancel().whenComplete(_recorder.dispose));
+    unawaited(_speaker.stop());
     _reply?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  void _ask(String text) {
+  /// Never listens or talks on from the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused) return;
+    if (_voice == _Voice.listening) _cancelListening();
+    _stopSpeaking();
+  }
+
+  // ── Voice ─────────────────────────────────────────────────────────────
+
+  Future<void> _listen() async {
+    if (_busy || _full || _voice != _Voice.idle) return;
+    _stopSpeaking();
+    setState(() => _voice = _Voice.starting);
+    var started = false;
+    try {
+      started = await _recorder.start();
+    } catch (_) {
+      // No microphone, or another app holds it.
+    }
+    if (!mounted) {
+      // Closed while the permission question was up.
+      if (started) unawaited(_recorder.cancel());
+      return;
+    }
+    if (!started) {
+      setState(() => _voice = _Voice.idle);
+      _say(context.tr('ai_voice_no_mic'));
+      return;
+    }
+    setState(() {
+      _voice = _Voice.listening;
+      _listened = Duration.zero;
+    });
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() => _listened += const Duration(seconds: 1));
+      if (_listened >= AiMechanicService.maxRecording) _finishListening();
+    });
+  }
+
+  void _cancelListening() {
+    _clock?.cancel();
+    unawaited(_recorder.cancel());
+    if (mounted) setState(() => _voice = _Voice.idle);
+  }
+
+  /// Ends the recording and asks what was said in it.
+  Future<void> _finishListening() async {
+    if (_voice != _Voice.listening) return;
+    _clock?.cancel();
+    setState(() => _voice = _Voice.transcribing);
+    final codes = [for (final c in widget.codes) c.code];
+    final language = Localizations.localeOf(context).languageCode;
+    var heard = '';
+    String? problem;
+    try {
+      final recording = await _recorder.stop();
+      if (recording != null && recording.isNotEmpty) {
+        heard = await _service.transcribe(
+          recording,
+          language: language,
+          codes: codes,
+        );
+      }
+      if (heard.isEmpty) problem = 'ai_voice_nothing_heard';
+    } on AiMechanicException catch (e) {
+      problem = switch (e.failure) {
+        AiFailure.notConfigured => 'ai_voice_error_notConfigured',
+        AiFailure.rateLimited ||
+        AiFailure.offline ||
+        AiFailure.signedOut => 'ai_error_${e.failure.name}',
+        _ => 'ai_voice_error_failed',
+      };
+    } catch (_) {
+      problem = 'ai_voice_error_failed';
+    }
+    if (!mounted) return;
+    setState(() => _voice = _Voice.idle);
+    if (problem != null) {
+      _say(context.tr(problem));
+    } else {
+      _ask(AiCodeLookup.tidy(heard, codes), spoken: true);
+    }
+  }
+
+  Future<void> _speak(int turn) async {
+    _stopSpeaking();
+    setState(() => _speaking = turn);
+    var spoke = false;
+    try {
+      spoke = await _speaker.speak(_history[turn].text);
+    } catch (_) {
+      // No speech engine on this phone.
+    }
+    // Stopped, or another answer took over meanwhile.
+    if (!mounted || _speaking != turn) return;
+    setState(() => _speaking = null);
+    if (!spoke) _say(context.tr('ai_voice_no_voice'));
+  }
+
+  void _stopSpeaking() {
+    if (_speaking == null) return;
+    unawaited(_speaker.stop());
+    setState(() => _speaking = null);
+  }
+
+  // ── Conversation ──────────────────────────────────────────────────────
+
+  void _ask(String text, {bool spoken = false}) {
     final photo = _attached;
     // A photo alone is a question too: "what is this?".
     final question = text.trim().isEmpty && photo != null
         ? context.tr('ai_photo_default')
         : text.trim();
     if (question.isEmpty || _busy || _full) return;
+    _stopSpeaking();
     _input.clear();
+    final asked = question.length > AiMechanicService.maxMessageLength
+        ? question.substring(0, AiMechanicService.maxMessageLength)
+        : question;
     setState(() {
-      _history.add(
-        AiTurn.user(
-          question.length > AiMechanicService.maxMessageLength
-              ? question.substring(0, AiMechanicService.maxMessageLength)
-              : question,
-          photo: photo,
-        ),
-      );
+      _history.add(AiTurn.user(asked, photo: photo, spoken: spoken));
       _attached = null;
       _failure = null;
     });
+    // Codes the report already describes need no looking up.
+    final onCar = {for (final c in widget.codes) c.code.toUpperCase()};
+    final others = [
+      for (final c in AiCodeLookup.codesIn(asked))
+        if (!onCar.contains(c)) c,
+    ];
+    if (others.isEmpty) {
+      _send();
+    } else {
+      _lookUpThenSend(others);
+    }
+  }
+
+  /// Adds what the app's database says about [codes] to the question just
+  /// asked, so the answer agrees with the rest of the app.
+  Future<void> _lookUpThenSend(List<String> codes) async {
+    setState(() {
+      _lookingUp = true;
+      _streaming = '';
+    });
+    var info = const <AiCodeInfo>[];
+    try {
+      info = await AiCodeLookup.describe(
+        codes,
+        language: Localizations.localeOf(context).languageCode,
+        maker: OBDService.instance.profileFor(widget.vehicle.vin)?.id,
+      );
+    } catch (_) {
+      // The question still goes, without it.
+    }
+    if (!mounted) return;
+    final turn = _history.removeLast();
+    _history.add(
+      AiTurn.user(
+        turn.text,
+        photo: turn.photo,
+        spoken: turn.spoken,
+        codeInfo: info,
+      ),
+    );
+    _lookingUp = false;
     _send();
   }
 
@@ -236,7 +412,14 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
   void _say(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          // Above the composer: the next thing tapped is the microphone.
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16.w, 0, 16.w, 76.h),
+        ),
+      );
   }
 
   /// Asks for the reply to the last user turn.
@@ -280,6 +463,11 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
               _reply = null;
               if (text.isEmpty) _failure = AiFailure.unavailable;
             });
+            // Asked aloud, answered aloud.
+            final turns = _history.length;
+            if (text.isNotEmpty && _history[turns - 2].spoken) {
+              _speak(turns - 1);
+            }
           },
           cancelOnError: true,
         );
@@ -383,8 +571,16 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
           _intro(),
           _chips(_openers),
         ],
-        for (final turn in _history)
-          _Bubble(turn.text, fromUser: turn.fromUser, photo: turn.photo),
+        for (final (i, turn) in _history.indexed)
+          _Bubble(
+            turn.text,
+            fromUser: turn.fromUser,
+            photo: turn.photo,
+            speaking: _speaking == i,
+            onListen: turn.fromUser || _voice != _Voice.idle
+                ? null
+                : () => _speaking == i ? _stopSpeaking() : _speak(i),
+          ),
         if (_streaming != null)
           _streaming!.isEmpty
               ? const _Typing()
@@ -536,7 +732,10 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (attached != null) _attachedPreview(attached),
-          _composerRow(enabled),
+          if (_voice == _Voice.idle || _voice == _Voice.starting)
+            _composerRow(enabled)
+          else
+            _voiceRow(),
         ],
       ),
     );
@@ -578,6 +777,73 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
     );
   }
 
+  /// Shown instead of the text field while listening and transcribing.
+  Widget _voiceRow() {
+    final listening = _voice == _Voice.listening;
+    final time =
+        '${_listened.inMinutes}:'
+        '${(_listened.inSeconds % 60).toString().padLeft(2, '0')}';
+    return Row(
+      children: [
+        IconButton(
+          tooltip: context.tr('ai_voice_cancel'),
+          onPressed: listening ? _cancelListening : null,
+          icon: const Icon(Icons.close_rounded),
+          color: AppColors.textSecondary,
+          disabledColor: Colors.transparent,
+        ),
+        if (listening)
+          const Icon(
+            Icons.fiber_manual_record_rounded,
+            color: AppColors.statusCritical,
+            size: 14,
+          ),
+        SizedBox(width: 8.w),
+        Expanded(
+          child: Text(
+            listening
+                ? context.tr('ai_voice_listening').replaceAll('{t}', time)
+                : context.tr('ai_voice_transcribing'),
+            style: AppTextStyles.body.copyWith(fontSize: 14.sp),
+          ),
+        ),
+        SizedBox(width: 8.w),
+        _mainButton(
+          tooltip: context.tr('ai_voice_send'),
+          onPressed: listening ? _finishListening : null,
+          icon: Icons.send_rounded,
+          working: !listening,
+        ),
+      ],
+    );
+  }
+
+  Widget _mainButton({
+    required String tooltip,
+    required VoidCallback? onPressed,
+    required IconData icon,
+    bool working = false,
+  }) {
+    return IconButton.filled(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        backgroundColor: AppColors.accentCyan,
+        foregroundColor: AppColors.onAccent,
+        disabledBackgroundColor: KitColors.raised,
+      ),
+      icon: working
+          ? SizedBox.square(
+              dimension: 18.r,
+              child: const CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppColors.accentCyan,
+              ),
+            )
+          : Icon(icon),
+    );
+  }
+
   Widget _composerRow(bool enabled) {
     return Row(
       children: [
@@ -604,6 +870,16 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
             decoration: InputDecoration(
               hintText: context.tr('ai_input_hint'),
               hintStyle: AppTextStyles.caption,
+              // The main button sends the photo, so the microphone moves
+              // here: a photo can be asked about aloud too.
+              suffixIcon: _attached == null
+                  ? null
+                  : IconButton(
+                      tooltip: context.tr('ai_voice_ask'),
+                      onPressed: enabled ? _listen : null,
+                      icon: const Icon(Icons.mic_rounded),
+                      color: AppColors.accentCyan,
+                    ),
               filled: true,
               fillColor: KitColors.raised,
               isDense: true,
@@ -619,23 +895,22 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
           ),
         ),
         SizedBox(width: 8.w),
-        IconButton.filled(
-          tooltip: context.tr('ai_send'),
-          onPressed: enabled ? () => _ask(_input.text) : null,
-          style: IconButton.styleFrom(
-            backgroundColor: AppColors.accentCyan,
-            foregroundColor: AppColors.onAccent,
-            disabledBackgroundColor: KitColors.raised,
-          ),
-          icon: _busy
-              ? SizedBox.square(
-                  dimension: 18.r,
-                  child: const CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.accentCyan,
-                  ),
+        // Nothing to send yet: the main button listens instead.
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _input,
+          builder: (context, input, _) =>
+              input.text.trim().isEmpty && _attached == null && !_busy
+              ? _mainButton(
+                  tooltip: context.tr('ai_voice_ask'),
+                  onPressed: enabled ? _listen : null,
+                  icon: Icons.mic_rounded,
                 )
-              : const Icon(Icons.send_rounded),
+              : _mainButton(
+                  tooltip: context.tr('ai_send'),
+                  onPressed: enabled ? () => _ask(_input.text) : null,
+                  icon: Icons.send_rounded,
+                  working: _busy,
+                ),
         ),
       ],
     );
@@ -643,11 +918,22 @@ class _AiMechanicScreenState extends State<AiMechanicScreen> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble(this.text, {required this.fromUser, this.photo});
+  const _Bubble(
+    this.text, {
+    required this.fromUser,
+    this.photo,
+    this.speaking = false,
+    this.onListen,
+  });
 
   final String text;
   final bool fromUser;
   final AiPhoto? photo;
+
+  /// Being read aloud now; [onListen] starts and stops that. Null hides
+  /// the button.
+  final bool speaking;
+  final VoidCallback? onListen;
 
   @override
   Widget build(BuildContext context) {
@@ -696,6 +982,26 @@ class _Bubble extends StatelessWidget {
               text,
               style: AppTextStyles.body.copyWith(fontSize: 14.sp, height: 1.5),
             ),
+            if (onListen != null)
+              TextButton.icon(
+                onPressed: onListen,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.accentCyan,
+                  padding: EdgeInsets.zero,
+                  alignment: AlignmentDirectional.centerStart,
+                ),
+                icon: Icon(
+                  speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
+                  size: 18.r,
+                ),
+                label: Text(
+                  context.tr(speaking ? 'ai_voice_stop' : 'ai_voice_listen'),
+                  style: AppTextStyles.label.copyWith(
+                    fontSize: 12.sp,
+                    color: AppColors.accentCyan,
+                  ),
+                ),
+              ),
           ],
         ),
       ),

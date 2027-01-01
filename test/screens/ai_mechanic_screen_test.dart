@@ -98,6 +98,7 @@ void main() {
     await answer(tester, 'Cylinder 1 is misfiring.');
 
     await tester.enterText(find.byType(TextField), 'Is it the coil?');
+    await tester.pump();
     await tester.tap(find.byTooltip(tr('ai_send')));
     await tester.pump();
 

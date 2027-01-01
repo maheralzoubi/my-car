@@ -471,6 +471,73 @@ void main() {
       expect(find.textContaining('Send it to us'), findsOneWidget);
     });
 
+    testWidgets('on a GM car (Tahoe): its own probe of GM nodes instead of '
+        'the sweep, shown raw to copy', (tester) async {
+      fake
+        ..vinToReturn = '1GNSKBE07CR123456'
+        ..gmProbesToReturn = const [
+          GmModuleProbe(
+            node: 0x01,
+            presence: ['54101 7E'],
+            address: ['541035AB040'],
+            faults: ['5410 37FA912'],
+          ),
+        ];
+      await OBDService.instance.initialize(device());
+      await openConnected(tester);
+      final button = find.text('Discover modules');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      expect(fake.discoveryRuns, 0);
+      expect(fake.gmProbeRuns, 1);
+      expect(find.text('Look for this car\'s modules?'), findsNothing);
+      expect(find.text('Modules in this GM car'), findsOneWidget);
+      expect(find.textContaining('node 01 (241)'), findsOneWidget);
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.tap(find.text('Copy'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(copied, contains('A9 81 FF: 5410 37FA912'));
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('on a GM car where no node answers, says what to do', (
+      tester,
+    ) async {
+      fake
+        ..vinToReturn = '1GNSKBE07CR123456'
+        ..gmProbesToReturn = const [];
+      await OBDService.instance.initialize(device());
+      await openConnected(tester);
+      final button = find.text('Discover modules');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(find.textContaining('No GM module answered'), findsOneWidget);
+      expect(find.text('Copy'), findsNothing);
+    });
+
     testWidgets('on a BMW: a quick check of its known modules instead of '
         'the sweep', (tester) async {
       fake

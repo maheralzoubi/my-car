@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'vin_decoder.dart';
 
 // Manufacturer-specific diagnostics (UDS, ISO 14229) for the control modules
@@ -63,6 +65,9 @@ class ModuleAddress {
         _replyAddress = null,
         receiveMask = null;
 
+  /// The same 29-bit scheme on any other maker's car.
+  const ModuleAddress.normalFixed(int target) : this.honda(target);
+
   /// A discovery probe to an 11-bit [request] ID: nobody knows where an
   /// answer would come from, so every ID 0x700–0x7FF is listened to
   /// ([response] is the filter, [receiveMask] its mask) and printed with
@@ -81,6 +86,20 @@ class ModuleAddress {
         receiveMask = 0x1FFFFF00,
         extendedAddress = null,
         _replyAddress = null;
+
+  /// A GM (GMLAN, ~2007–2018) diagnostic node: requests go to
+  /// `0x240 + node`, and the module answers on `0x540 + node` or
+  /// `0x640 + node` — both are listened to (filter `0x440 + node` under
+  /// mask `0x4FF`), and printed with their header.
+  ///
+  /// Only ever used on a car whose VIN says GM ([VehicleProfile.isGmVin]):
+  /// on other makers these low IDs carry live vehicle traffic.
+  const ModuleAddress.gm(int node)
+    : request = 0x240 + node,
+      response = 0x440 + node,
+      receiveMask = 0x4FF,
+      extendedAddress = null,
+      _replyAddress = null;
 
   /// Set for a discovery probe: listen to every ID matching [response]
   /// under this mask (ATCF / ATCM) instead of [response] alone.
@@ -503,7 +522,11 @@ enum DtcFallback {
     service: 0x18,
     primary: true,
     clear: '14FF00',
-  );
+  ),
+
+  /// The same `18 00 FF 00` read, for a module found by a discovery sweep
+  /// that refused both 0x19 and `13 80`: asked after 0x19, not instead.
+  kwpByStatus(read: '1800FF00', service: 0x18, clear: '14FF00');
 
   const DtcFallback({
     required this.read,
@@ -530,7 +553,7 @@ enum DtcFallback {
   /// cut-off one).
   List<String>? parse(String payload) => switch (this) {
     toyotaKwp => Uds.parseKwpDtcs(payload),
-    mitsubishiKwp => Uds.parseKwpStatusDtcs(payload),
+    mitsubishiKwp || kwpByStatus => Uds.parseKwpStatusDtcs(payload),
   };
 }
 
@@ -709,6 +732,14 @@ class VehicleProfile {
 
   final Map<VehicleModule, ModuleAddress> modules;
 
+  /// The gearbox computer, where ISO 15765-4 puts the second emission ECU
+  /// (7E1 → 7E9): the code behind a bare P0700 is in here. Real gearbox
+  /// firmware answers there in openpilot's Hyundai / Kia, Mazda, VW,
+  /// Subaru and Chrysler fingerprints, and it polls the same address on
+  /// Toyotas; for Ford and Nissan it rests on the standard alone. A car whose engine computer runs the gearbox too
+  /// has nothing there and simply reads "no reply".
+  static const _gearbox = ModuleAddress(0x7E1, 0x7E9);
+
   static const toyota = VehicleProfile(
     id: 'toyota',
     brands: ['toyota', 'lexus'],
@@ -730,6 +761,7 @@ class VehicleProfile {
       // since several modules answer on 0x758 at once, the reply filter
       // is what keeps their frames apart.
       VehicleModule.body: ModuleAddress(0x750, 0x758, extendedAddress: 0x40),
+      VehicleModule.transmission: _gearbox,
     },
   );
 
@@ -750,6 +782,7 @@ class VehicleProfile {
       VehicleModule.steering: ModuleAddress(0x7D4, 0x7DC),
       VehicleModule.body: ModuleAddress(0x7A0, 0x7A8),
       VehicleModule.cluster: ModuleAddress(0x7C6, 0x7CE),
+      VehicleModule.transmission: _gearbox,
     },
   );
 
@@ -762,6 +795,7 @@ class VehicleProfile {
       VehicleModule.steering: ModuleAddress(0x730, 0x738),
       VehicleModule.body: ModuleAddress(0x726, 0x72E),
       VehicleModule.cluster: ModuleAddress(0x720, 0x728),
+      VehicleModule.transmission: _gearbox,
     },
   );
 
@@ -796,6 +830,7 @@ class VehicleProfile {
       VehicleModule.steering: ModuleAddress(0x730, 0x738),
       VehicleModule.body: ModuleAddress(0x726, 0x72E),
       VehicleModule.cluster: ModuleAddress(0x720, 0x728),
+      VehicleModule.transmission: _gearbox,
     },
   );
 
@@ -815,6 +850,7 @@ class VehicleProfile {
       VehicleModule.steering: ModuleAddress(0x742, 0x762),
       VehicleModule.body: ModuleAddress(0x745, 0x765),
       VehicleModule.cluster: ModuleAddress(0x743, 0x763),
+      VehicleModule.transmission: _gearbox,
     },
     centralLocking: CentralLocking.nissanBcm,
     actions: _nissanActions,
@@ -1040,6 +1076,7 @@ class VehicleProfile {
       VehicleModule.steering: ModuleAddress(0x712, 0x77C),
       VehicleModule.body: ModuleAddress(0x70E, 0x778),
       VehicleModule.cluster: ModuleAddress(0x714, 0x77E),
+      VehicleModule.transmission: _gearbox,
     },
     serviceData: ServiceData.vagCluster,
   );
@@ -1098,6 +1135,8 @@ class VehicleProfile {
       VehicleModule.airbag: ModuleAddress.honda(0x53),
       VehicleModule.steering: ModuleAddress.honda(0x30),
       VehicleModule.cluster: ModuleAddress.honda(0x60),
+      // On 16 of the Honda platforms in openpilot's fingerprints.
+      VehicleModule.transmission: ModuleAddress.honda(0x1E),
     },
   );
 
@@ -1159,6 +1198,49 @@ class VehicleProfile {
     modules: {VehicleModule.abs: ModuleAddress(0x782, 0x7C2)},
   );
 
+  /// Chrysler / Dodge / Jeep / Ram (~2011+, CAN, UDS). The answer comes
+  /// back on the request − 0x280 (openpilot: CHRYSLER_RX_OFFSET), so the
+  /// adapter aims flow control itself. Addresses from openpilot's
+  /// fingerprints on Pacifica, Grand Cherokee, Durango and Ram 1500 / HD:
+  /// ABS 0x747, SRS 0x744, EPS 0x75A, cluster 0x742. The Cherokee keeps
+  /// its modules on 29-bit IDs instead, hence [alternates].
+  ///
+  /// openpilot reads these behind the car's camera, not at the OBD port:
+  /// 2018+ cars put a security gateway in between, known to block writes
+  /// and routines but to let reads through. Not verified on a car.
+  static const chrysler = VehicleProfile(
+    id: 'chrysler',
+    brands: ['chrysler', 'dodge', 'jeep', 'ram'],
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x747, 0x4C7),
+      VehicleModule.airbag: ModuleAddress(0x744, 0x4C4),
+      VehicleModule.steering: ModuleAddress(0x75A, 0x4DA),
+      VehicleModule.cluster: ModuleAddress(0x742, 0x4C2),
+      VehicleModule.transmission: _gearbox,
+    },
+    alternates: {
+      VehicleModule.airbag: [ModuleAddress.normalFixed(0xC0)],
+      VehicleModule.steering: [ModuleAddress.normalFixed(0x30)],
+      VehicleModule.cluster: [ModuleAddress.normalFixed(0x60)],
+      VehicleModule.transmission: [ModuleAddress.normalFixed(0x18)],
+    },
+  );
+
+  /// Subaru (~2015+, CAN, UDS): answers on the request + 8. ABS / VDC
+  /// 0x7B0 and EPS 0x746 answer in openpilot's fingerprints through the
+  /// OBD port on Impreza, Crosstrek, Forester, Outback, Legacy and Ascent.
+  /// No airbag, body or cluster address is published. Older cars speak
+  /// Subaru's own SSM and will refuse 19 02. Not verified on a car.
+  static const subaru = VehicleProfile(
+    id: 'subaru',
+    brands: ['subaru'],
+    modules: {
+      VehicleModule.abs: ModuleAddress(0x7B0, 0x7B8),
+      VehicleModule.steering: ModuleAddress(0x746, 0x74E),
+      VehicleModule.transmission: _gearbox,
+    },
+  );
+
   static const all = [
     toyota,
     hyundaiKia,
@@ -1172,6 +1254,8 @@ class VehicleProfile {
     mg,
     byd,
     haval,
+    chrysler,
+    subaru,
   ];
 
   /// The profile for the car with this [vin], or null when the maker is
@@ -1191,12 +1275,85 @@ class VehicleProfile {
     'mg' => 'MG',
     'byd' => 'BYD',
     'haval' => 'Haval / GWM',
+    'chrysler' => 'Chrysler / Dodge / Jeep / Ram',
+    'subaru' => 'Subaru',
     _ => id,
   };
+
+  /// A profile made from what a discovery sweep found on this very car:
+  /// the modules that named themselves. Null when none did.
+  static VehicleProfile? learned(Iterable<DiscoveredModule> found) {
+    final modules = <VehicleModule, ModuleAddress>{};
+    DtcFallback? fallback;
+    for (final m in found) {
+      final module = m.module;
+      if (module == null || modules.containsKey(module)) continue;
+      modules[module] = ModuleAddress(m.request, m.response);
+      fallback ??= m.faultsVia;
+    }
+    if (modules.isEmpty) return null;
+    return VehicleProfile(
+      id: 'learned',
+      brands: const [],
+      modules: modules,
+      dtcFallback: fallback,
+    );
+  }
+
+  /// A [learned] profile as text for local storage, and back (null when
+  /// [text] is not one).
+  String encodeLearned() => jsonEncode({
+    'fallback': dtcFallback?.name,
+    'modules': {
+      for (final e in modules.entries)
+        e.key.name: [e.value.request, e.value.response],
+    },
+  });
+
+  static VehicleProfile? decodeLearned(String? text) {
+    if (text == null) return null;
+    try {
+      final json = jsonDecode(text) as Map<String, dynamic>;
+      return VehicleProfile(
+        id: 'learned',
+        brands: const [],
+        dtcFallback: DtcFallback.values.asNameMap()[json['fallback']],
+        modules: {
+          for (final e in (json['modules'] as Map<String, dynamic>).entries)
+            VehicleModule.values.byName(e.key): ModuleAddress(
+              (e.value as List)[0] as int,
+              (e.value as List)[1] as int,
+            ),
+        },
+      );
+    } catch (_) {
+      return null; // written by another version: sweep again
+    }
+  }
 
   /// The profile with this [id], or null.
   static VehicleProfile? byId(String? id) =>
       all.where((p) => p.id == id).firstOrNull;
+
+  /// GM brands, as [VinDecoder] names their makers.
+  static const gmBrands = [
+    'chevrolet',
+    'gmc',
+    'cadillac',
+    'buick',
+    'pontiac',
+    'hummer',
+    'saturn',
+    'oldsmobile',
+  ];
+
+  /// Whether [vin] is a GM car: no profile yet (no GM module address is
+  /// confirmed), but the GM probe ([OBDAdapter.probeGmModules]) applies.
+  static bool isGmVin(String? vin) {
+    if (vin == null || vin.length != 17) return false;
+    final maker = (VinDecoder.decode(vin)['manufacturer'] ?? '').toLowerCase();
+    return gmBrands.any(maker.startsWith);
+  }
 
   static VehicleProfile? forVin(String? vin) {
     if (vin == null || vin.length != 17) return null;
@@ -1218,8 +1375,12 @@ class DtcRecord {
   final String? dtcHex;
 
   /// The third byte, SAE J2012's failure type (e.g. 0x13 circuit open).
-  int? get failureType =>
-      dtcHex == null ? null : int.parse(dtcHex!.substring(4, 6), radix: 16);
+  /// Null for a maker's own numbering (BMW's "930A12"): there all three
+  /// bytes are one fault number, and reading the last as a failure type
+  /// would invent one ("short to battery" for 0x12).
+  int? get failureType => dtcHex == null || saeCode == null
+      ? null
+      : int.parse(dtcHex!.substring(4, 6), radix: 16);
 
   /// "B1183", "B1183-11" (Honda) or six hex digits (BMW) — the maker's form.
   final String code;
@@ -1336,6 +1497,61 @@ class ModuleReport {
   ].join('\n');
 }
 
+/// What one GM diagnostic node said to the GM probe, raw: the layout of
+/// GM's fault answers (`A9 81`) is not published, so the frames are kept
+/// as they came, header included, for a real car to show it.
+class GmModuleProbe {
+  const GmModuleProbe({
+    required this.node,
+    required this.presence,
+    this.address = const [],
+    this.faults = const [],
+    this.faultsRaw = const [],
+  });
+
+  /// GMLAN node: requests go to `0x240 + node`.
+  final int node;
+
+  /// Its answer to `3E` (TesterPresent): `7E`, or a refusal `7F 3E …`.
+  final List<String> presence;
+
+  /// Its answer to `1A B0` (ECU diagnostic address).
+  final List<String> address;
+
+  /// Its answer to `A9 81 FF` (faults by status mask), through the
+  /// adapter's ISO-TP formatting.
+  final List<String> faults;
+
+  /// The same request with that formatting off (`ATCAF0`): GM may send
+  /// each fault as a bare frame, which the formatting would drop.
+  final List<String> faultsRaw;
+
+  String get requestHex =>
+      (0x240 + node).toRadixString(16).toUpperCase().padLeft(3, '0');
+
+  /// Whether a frame in [lines], from this node's reply IDs, is an answer
+  /// to `3E`.
+  static bool answers(List<String> lines, int node) => lines.any((l) {
+    final id = l.length >= 3 ? l.substring(0, 3) : '';
+    final ok = {
+      0x540 + node,
+      0x640 + node,
+    }.map((i) => i.toRadixString(16).toUpperCase()).contains(id);
+    // After the header: the ISO-TP length byte, then 7E or 7F 3E.
+    final data = l.length > 5 ? l.substring(5) : '';
+    return ok && (data.startsWith('7E') || data.startsWith('7F3E'));
+  });
+
+  /// One block for the log and the copy button.
+  String get summary => [
+    'node ${node.toRadixString(16).toUpperCase().padLeft(2, '0')} '
+        '($requestHex): ${presence.join(' | ')}',
+    '  1A B0: ${address.isEmpty ? 'no answer' : address.join(' | ')}',
+    '  A9 81 FF: ${faults.isEmpty ? 'no answer' : faults.join(' | ')}',
+    '  A9 81 FF raw: ${faultsRaw.isEmpty ? 'no answer' : faultsRaw.join(' | ')}',
+  ].join('\n');
+}
+
 /// A module that answered the discovery sweep: where it was asked, where
 /// it answered, and what it says about itself. For a maker with no
 /// published addresses, this is how a profile is built — from a real car.
@@ -1347,6 +1563,8 @@ class DiscoveredModule {
     this.systemName,
     this.partNumber,
     this.dtcCountReply,
+    this.faults,
+    this.faultsVia,
   });
 
   final int request;
@@ -1367,6 +1585,38 @@ class DiscoveredModule {
   /// it reads faults with UDS 19, `7F19xx` that it refuses it.
   final String? dtcCountReply;
 
+  /// Its stored faults ('~' = not confirmed), or null when it would not
+  /// say: null is "unknown", never "none".
+  final List<String>? faults;
+
+  /// The KWP read that got [faults], or null for UDS 19 02.
+  final DtcFallback? faultsVia;
+
+  /// Which module this is, going by the name it gives itself
+  /// ([systemName]); null when it gives none we can place. The address
+  /// says nothing: every maker allocates its own.
+  VehicleModule? get module {
+    final name = systemName?.toUpperCase();
+    if (name == null) return null;
+    for (final (pattern, module) in _names) {
+      if (pattern.hasMatch(name)) return module;
+    }
+    return null;
+  }
+
+  // Whole words only, so "CABS" or "STEPS" does not read as ABS or EPS.
+  static RegExp _word(String words) =>
+      RegExp('(?:^|[^A-Z])(?:$words)(?:[^A-Z]|\$)');
+
+  static final _names = [
+    (_word('SRS|AIRBAG|ACU|ORC|RCM|SDM|ACSM'), VehicleModule.airbag),
+    (_word('ABS|ESP|ESC|VSA|VDC|DSC|EBCM|BRAKES?'), VehicleModule.abs),
+    (_word('EPS|MDPS|EPAS|STEERING'), VehicleModule.steering),
+    (_word('TCM|TCU|CVT|EGS|TRANSMISSION'), VehicleModule.transmission),
+    (_word('BCM|GEM|ETACS|BODY'), VehicleModule.body),
+    (_word('IPC|IPK|ICM|KOMBI|CLUSTER|METER'), VehicleModule.cluster),
+  ];
+
   bool get is29Bit => request > 0x7FF;
 
   String get requestHex => _hex(request);
@@ -1381,6 +1631,8 @@ class DiscoveredModule {
     String? systemName,
     String? partNumber,
     String? dtcCountReply,
+    List<String>? faults,
+    DtcFallback? faultsVia,
   }) => DiscoveredModule(
     request: request,
     response: response,
@@ -1388,6 +1640,8 @@ class DiscoveredModule {
     systemName: systemName,
     partNumber: partNumber,
     dtcCountReply: dtcCountReply,
+    faults: faults,
+    faultsVia: faultsVia,
   );
 
   /// One line for the log and the copy button.
@@ -1397,6 +1651,8 @@ class DiscoveredModule {
     if (systemName != null) 'name "$systemName"',
     if (partNumber != null) 'part "$partNumber"',
     if (dtcCountReply != null) '19 01: $dtcCountReply',
+    if (faults != null)
+      faults!.isEmpty ? 'no faults' : 'faults ${faults!.join(' ')}',
   ].join(' · ');
 
   /// Printable ASCII of [bytes], trimmed; null when nothing printable.

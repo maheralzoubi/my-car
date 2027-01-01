@@ -5,9 +5,12 @@ import 'package:share_plus/share_plus.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/dtc_advice.dart';
+import '../../../../../core/services/obd_modules.dart' show VehicleModule;
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
 import 'dtc_code_info.dart';
+import 'dtc_guide_section.dart';
 import 'freeze_frame_info.dart';
 
 class CodeDetailScreen extends StatefulWidget {
@@ -18,7 +21,9 @@ class CodeDetailScreen extends StatefulWidget {
   /// (true for a mode-07 code the ECU has not confirmed yet), and when
   /// known `cleared_at` (ISO time the code was last cleared — it came back
   /// since) and `freeze_frame` (the adapter's mode-02 readings, English
-  /// keys).
+  /// keys). A fault opened from a module's deep check also carries
+  /// `module` (a [VehicleModule] name): its code may be the maker's own
+  /// numbering, which only that module's system can explain.
   final Map<String, dynamic> code;
 
   @override
@@ -88,6 +93,15 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
 
   DtcCodeInfo get _info => DtcCodeInfo(_codeStr ?? '');
 
+  /// The module a deep check read this fault from, if it came from one.
+  VehicleModule? get _module {
+    final raw = widget.code['module'];
+    return raw is String ? VehicleModule.values.asNameMap()[raw] : null;
+  }
+
+  /// Whether the solution screen has anything to say about this code.
+  bool get _hasAdvice => DtcAdvice.lookup(_codeStr ?? '') != null;
+
   // ── Share ─────────────────────────────────────────────────────────────────
 
   Future<void> _share(BuildContext buttonContext) async {
@@ -149,6 +163,16 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildCodeCard(),
+                      if (_info.isValid || _module != null) ...[
+                        SizedBox(height: 22.h),
+                        DtcGuideSection(
+                          code: _info.code,
+                          module: _module,
+                          maker: widget.code['maker'] is String
+                              ? widget.code['maker'] as String
+                              : null,
+                        ),
+                      ],
                       SizedBox(height: 22.h),
                       _buildDetailsSection(),
                       if (_freezeFrame.isNotEmpty) ...[
@@ -157,8 +181,10 @@ class _CodeDetailScreenState extends State<CodeDetailScreen> {
                       ],
                       SizedBox(height: 22.h),
                       _buildNextSteps(),
-                      SizedBox(height: 24.h),
-                      _buildActionButton(),
+                      if (_hasAdvice) ...[
+                        SizedBox(height: 24.h),
+                        _buildActionButton(),
+                      ],
                     ],
                   ),
                 ),

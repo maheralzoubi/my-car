@@ -54,6 +54,7 @@ class _PrePurchaseScreenState extends State<PrePurchaseScreen> {
     final profile = _obd.profileFor(vin);
     mark(_Step.vin);
     final codes = await _obd.getDtcs();
+    final codesUnread = _obd.dtcsUnread;
     mark(_Step.codes);
     final readiness = await _obd.getReadinessMonitors();
     mark(_Step.readiness);
@@ -75,6 +76,7 @@ class _PrePurchaseScreenState extends State<PrePurchaseScreen> {
         vin: vin,
         makerId: profile?.id,
         engineCodes: codes,
+        codesUnread: codesUnread,
         modules: modules,
         readiness: readiness,
         clearInfo: cleared,

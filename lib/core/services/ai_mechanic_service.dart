@@ -200,8 +200,17 @@ class AiPhoto {
 /// One message in the conversation.
 @immutable
 class AiTurn {
-  const AiTurn.user(this.text, {this.photo}) : fromUser = true;
-  const AiTurn.assistant(this.text) : fromUser = false, photo = null;
+  const AiTurn.user(
+    this.text, {
+    this.photo,
+    this.spoken = false,
+    this.codeInfo = const [],
+  }) : fromUser = true;
+  const AiTurn.assistant(this.text)
+    : fromUser = false,
+      photo = null,
+      spoken = false,
+      codeInfo = const [];
 
   final bool fromUser;
   final String text;
@@ -209,10 +218,39 @@ class AiTurn {
   /// Only on the user's turns.
   final AiPhoto? photo;
 
+  /// Asked by voice: the answer is short, and read aloud.
+  final bool spoken;
+
+  /// What the app knows about codes named in this message that are not
+  /// among the car's own.
+  final List<AiCodeInfo> codeInfo;
+
   Map<String, Object> toJson() => {
     'role': fromUser ? 'user' : 'assistant',
     'content': text,
     'image': ?photo?.toJson(),
+    if (spoken) 'spoken': true,
+    if (codeInfo.isNotEmpty)
+      'codeInfo': [for (final c in codeInfo) c.toJson()],
+  };
+}
+
+/// The app's own database entry for a code, so the assistant explains it
+/// from there and not from memory.
+@immutable
+class AiCodeInfo {
+  const AiCodeInfo(this.code, {this.description, this.advice});
+
+  final String code;
+
+  /// Null when the app has no entry for the code.
+  final String? description;
+  final String? advice;
+
+  Map<String, Object> toJson() => {
+    'code': code,
+    if (description != null) 'description': _clip(description!, 400),
+    if (advice != null) 'advice': _clip(advice!, 1500),
   };
 }
 
@@ -333,6 +371,41 @@ class AiMechanicService {
       throw AiMechanicException(_failureFor(e, midStream: true));
     }
     if (!done) throw const AiMechanicException(AiFailure.cutShort);
+  }
+
+  /// The longest recording sent (the screen stops there by itself).
+  static const maxRecording = Duration(seconds: 60);
+
+  /// The words in a recorded question, empty when nobody spoke. [codes]
+  /// are the car's: the ones most likely to be said. Errors are
+  /// [AiMechanicException]s.
+  Future<String> transcribe(
+    Uint8List recording, {
+    required String language,
+    List<String> codes = const [],
+  }) async {
+    try {
+      final response = await dio.post<Map<String, dynamic>>(
+        '/ai-mechanic/transcribe',
+        data: FormData.fromMap({
+          'language': language == 'ar' ? 'ar' : 'en',
+          if (codes.isNotEmpty) 'codes': codes.take(12).join(','),
+          'audio': MultipartFile.fromBytes(
+            recording,
+            filename: 'question.m4a',
+            contentType: DioMediaType('audio', 'mp4'),
+          ),
+        }),
+        options: Options(
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 40),
+        ),
+      );
+      final text = response.data?['text'];
+      return text is String ? text.trim() : '';
+    } on DioException catch (e) {
+      throw AiMechanicException(_failureFor(e));
+    }
   }
 
   static AiFailure _failureFor(DioException e, {bool midStream = false}) {

@@ -407,6 +407,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     final vin = obd.lastVin ?? await obd.getVin();
     if (!mounted) return;
     if (obd.profileFor(vin)?.id == 'bmw') return _probeBmwModules();
+    // GM's modules sit at 0x241–0x25F, below the range the sweep covers
+    // (and which it must not touch on other makers): their own probe.
+    if (VehicleProfile.isGmVin(vin)) return _probeGmModules();
     final go = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -495,6 +498,116 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
               Text(
                 dialogContext.tr(
                   found.isEmpty ? 'discover_none' : 'discover_hint',
+                ),
+                style: AppTextStyles.caption,
+              ),
+              if (text.isNotEmpty) ...[
+                SizedBox(height: 12.h),
+                SelectableText(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: AppTextStyles.caption.copyWith(
+                    fontFamily: 'monospace',
+                    color: AppColors.accentCyan,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.tr('discover_copied'))),
+                );
+              },
+              child: Text(dialogContext.tr('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(dialogContext.tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Asks a GM car's diagnostic nodes what they are and what faults they
+  /// hold, raw, with a Copy button: GM publishes none of it, so the car's
+  /// answers are what the GM support will be built from.
+  Future<void> _probeGmModules() async {
+    setState(() => _discovering = true);
+    final progress = ValueNotifier<(int, int)>((0, 31));
+    var stop = false;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: KitColors.card,
+          title: Text(
+            dialogContext.tr('gm_probe_running'),
+            style: AppTextStyles.title,
+          ),
+          content: ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (_, p, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: p.$1 / p.$2),
+                SizedBox(height: 8.h),
+                Text('${p.$1} / ${p.$2}', style: AppTextStyles.caption),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => stop = true,
+              child: Text(dialogContext.tr('discover_stop')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final found = await OBDService.instance.probeGmModules(
+      onProgress: (done, total) => progress.value = (done, total),
+      shouldStop: () => stop,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(); // the progress dialog
+    progress.dispose();
+    setState(() => _discovering = false);
+
+    final text = (found ?? const <GmModuleProbe>[])
+        .map((m) => m.summary)
+        .join('\n\n');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('gm_probe_title'),
+          style: AppTextStyles.title,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  found == null
+                      ? 'bmw_probe_unsupported'
+                      : found.isEmpty
+                      ? 'gm_probe_none'
+                      : 'gm_probe_hint',
                 ),
                 style: AppTextStyles.caption,
               ),

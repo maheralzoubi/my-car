@@ -129,7 +129,42 @@ class AppLocalizations {
       'maker_unknown':
           'The car did not give its VIN, so its maker is unknown. Tap to choose it — the airbag, ABS and lock need it.',
       'maker_chosen': 'Maker: {maker} (chosen by you). Tap to change.',
+      'modules_unknown':
+          'We don\'t yet know where this car keeps its ABS and airbag modules. Tap, then choose "Discover modules" to look for them (about 3 minutes).',
+      'dash_modules_only':
+          'This car doesn\'t share standard OBD-II data (common on electric cars), so live readings are not available. We read the faults of the modules that answer.',
+      'dash_health_unknown':
+          'Couldn\'t read this car\'s faults, so its condition is unknown.',
+      'pp_f_unread':
+          'The engine\'s fault codes couldn\'t be read. This check is incomplete.',
       'maker_pick_title': 'Which maker is this car?',
+      'deep_explain_ai': 'Explain this report',
+      'deep_explain_ai_hint':
+          'The AI mechanic explains each fault in plain words: what it means, how urgent it is, and what to do.',
+      'deep_technical': 'Technical details (for the workshop)',
+      'deep_technical_hint':
+          'Where the module sits on the car\'s network, and the raw data it saved with each fault. A workshop\'s tool can read these; you do not need them.',
+      'deep_identity_hint':
+          'Who this module is: its part and software numbers. Useful when buying a replacement part or at the dealer.',
+      'deep_faults_hint':
+          'Problems the module has recorded. "Active now" means it is happening during this check; "Stored" means it happened before and was kept.',
+      'deep_monitored_hint':
+          'Every part this module checks by itself. A tick: fine. A cross: faulty. An hourglass: not checked yet since the codes were last cleared — drive a little and read again.',
+      'deep_maker_code':
+          'A {make} code: its exact meaning is in the dealer\'s tools, not in the public code lists. Tap "Explain this report", or give the code to the workshop as it is.',
+      'deep_no_desc':
+          'No description for this code in the app. Tap "Explain this report" for an explanation.',
+      'deep_the_maker': 'the maker',
+      'deep_maker_code_title': 'A {make} code, in the maker\'s own numbering',
+      'deep_st_active': 'It is happening right now, during this check.',
+      'deep_st_stored':
+          'It happened before and was saved; it is not happening right now. It may come and go, or it may be over: clear the codes, drive, and read again to know which.',
+      'deep_st_pending':
+          'Seen once and not yet confirmed. If it does not come back, it goes away by itself.',
+      'deep_st_lamp': 'This is the fault that turns the warning lamp on.',
+      'dtc_maker_code':
+          'A maker-specific code: its exact meaning is in the dealer\'s tools, not in the public code lists. Tap "Ask the AI mechanic" below for an explanation, or give the code to the workshop as it is.',
+      'ask_ai_codes': 'Ask the AI mechanic about these codes',
       'deep_check': 'Deep check',
       'deep_title': '{module} — deep check',
       'deep_reading': 'Reading everything this module holds…',
@@ -661,6 +696,34 @@ class AppLocalizations {
       // Code detail / solution screens
       'code_details': 'Code Details',
       'what_this_means': 'What This Means',
+      'dtc_guide_title': 'The fault, explained with pictures',
+      'dtc_guide_what': 'What this part does',
+      'dtc_guide_fault': 'What went wrong',
+      'dtc_guide_causes': 'Likely causes, most common first',
+      'dtc_guide_causes_note':
+          'A code names the fault, not the failed part. A workshop test '
+          'confirms which of these it is.',
+      'faults_all_title': 'Faults on this car',
+      'faults_all_sub_one': '1 fault. Tap it for the explanation.',
+      'faults_all_sub_n': '{n} faults. Tap one for the explanation.',
+      'faults_all_engine': 'Engine and emissions',
+      'faults_all_none': 'No faults were read.',
+      'faults_all_open_hint': 'Show all faults',
+      'module_cluster': 'Instrument cluster',
+      'module_crash_sensor': 'Crash sensor',
+      'dtc_guide_symptoms': 'What you may notice',
+      'dtc_guide_ignored': 'If you leave it',
+      'dtc_guide_where': 'Where it is on the car',
+      'dtc_guide_where_note':
+          'The usual position. It differs from car to car.',
+      'dtc_guide_illustration':
+          'Illustration: the real part looks different on each car. '
+          'Tap a picture to enlarge it.',
+      'dtc_guide_zoom': 'Tap to enlarge',
+      'dtc_guide_open': 'Explain it with pictures',
+      'dtc_guide_general':
+          'The exact part cannot be told from this code alone, so this '
+          'explains the system it belongs to.',
       'severity_label': 'Severity',
       'cause_label': 'Cause',
       'cause_o2_catalyst':
@@ -799,6 +862,12 @@ class AppLocalizations {
       'eh_trim_oneBank':
           'Only bank {bank} is off: something on that side of the engine — an intake leak, an injector or its oxygen sensor.',
       'eh_trim_unknown': 'This car did not report its fuel trims.',
+      'gm_probe_running': 'Asking this GM car\'s modules…',
+      'gm_probe_title': 'Modules in this GM car',
+      'gm_probe_hint':
+          'Each GM diagnostic address was asked what is there and which faults it holds, and the answers are shown exactly as they came (nothing is changed on the car). GM does not publish these: copy this and send it to us, so ABS, airbag and body support can be built for your car.',
+      'gm_probe_none':
+          'No GM module answered. Turn the ignition on (engine running is fine) and try again; if still nothing, copy the diagnostic log and send it to us.',
       'bmw_probe_running': 'Checking this BMW\'s modules…',
       'bmw_probe_title': 'Modules in this BMW',
       'bmw_probe_hint':
@@ -1244,6 +1313,25 @@ class AppLocalizations {
       'ai_thinking': 'Reading your codes…',
       'ai_input_hint': 'Ask about your car…',
       'ai_send': 'Send',
+      'ai_voice_ask': 'Ask by voice',
+      'ai_voice_listening': 'Listening… {t}',
+      'ai_voice_transcribing': 'Writing down your question…',
+      'ai_voice_cancel': 'Cancel recording',
+      'ai_voice_send': 'Send recording',
+      'ai_voice_listen': 'Listen',
+      'ai_voice_stop': 'Stop',
+      'ai_voice_no_mic':
+          'The microphone is not available. Allow it for the app in your '
+          'phone\'s Settings.',
+      'ai_voice_nothing_heard':
+          'I did not hear a question. Hold the phone closer and try again.',
+      'ai_voice_no_voice':
+          'This phone has no voice for this language. Add one in the phone\'s '
+          'text-to-speech settings.',
+      'ai_voice_error_notConfigured':
+          'Voice questions are not available yet. You can type your question.',
+      'ai_voice_error_failed':
+          'Your question could not be written down. Try again, or type it.',
       'ai_suggest_drive': 'Can I still drive it?',
       'ai_suggest_cost': 'Roughly how much will it cost?',
       'ai_suggest_diy': 'Can I fix it myself?',
@@ -1421,7 +1509,41 @@ class AppLocalizations {
       'maker_unknown':
           'السيارة لم تعطِ رقم الشاصي (VIN)، فلا نعرف ماركتها. اضغط لاختيارها — الإيرباغ والـ ABS والقفل تحتاجها.',
       'maker_chosen': 'الماركة: {maker} (اخترتها أنت). اضغط للتغيير.',
+      'modules_unknown':
+          'لا نعرف بعد أين توجد وحدات ABS والإيرباغ في هذه السيارة. اضغط ثم اختر «استكشاف الوحدات» للبحث عنها (نحو 3 دقائق).',
+      'dash_modules_only':
+          'هذه السيارة لا تشارك بيانات OBD-II القياسية (شائع في السيارات الكهربائية)، لذلك لا تتوفر القراءات الحية. نقرأ أعطال الوحدات التي تجيب.',
+      'dash_health_unknown':
+          'تعذّرت قراءة أعطال هذه السيارة، لذلك حالتها غير معروفة.',
+      'pp_f_unread':
+          'تعذّرت قراءة أعطال المحرك. هذا الفحص غير مكتمل.',
       'maker_pick_title': 'ما ماركة هذه السيارة؟',
+      'deep_explain_ai': 'اشرح لي هذا التقرير',
+      'deep_explain_ai_hint':
+          'يشرح الميكانيكي الذكي كل عطل بكلام بسيط: معناه، ومدى خطورته، وماذا تفعل.',
+      'deep_technical': 'تفاصيل تقنية (للورشة)',
+      'deep_technical_hint':
+          'مكان الوحدة على شبكة السيارة، والبيانات الخام التي حفظتها مع كل عطل. يقرؤها جهاز الورشة، ولا تحتاجها أنت.',
+      'deep_identity_hint':
+          'هوية هذه الوحدة: رقم القطعة ونسخة البرنامج. تفيدك عند شراء قطعة بديلة أو عند مراجعة الوكالة.',
+      'deep_faults_hint':
+          'المشاكل التي سجّلتها الوحدة. "نشط الآن" يعني أنه موجود أثناء هذا الفحص، و"مخزّن" يعني أنه حدث سابقاً وبقي محفوظاً.',
+      'deep_monitored_hint':
+          'كل القطع التي تفحصها هذه الوحدة بنفسها. علامة صح: سليمة. علامة خطأ: فيها عطل. ساعة رملية: لم تُفحص بعد منذ آخر مسح للأكواد — امشِ بالسيارة قليلاً ثم أعد القراءة.',
+      'deep_maker_code':
+          'رمز خاص بشركة {make}: معناه الدقيق موجود في أجهزة الوكالة وليس في قوائم الرموز العامة. اضغط "اشرح لي هذا التقرير"، أو أعطِ الرمز للورشة كما هو.',
+      'deep_no_desc':
+          'لا يوجد وصف لهذا الرمز في التطبيق. اضغط "اشرح لي هذا التقرير" لتحصل على شرح.',
+      'deep_the_maker': 'الشركة المصنّعة',
+      'deep_maker_code_title': 'رمز خاص بشركة {make}، بترقيمها الخاص',
+      'deep_st_active': 'العطل موجود الآن، أثناء هذا الفحص.',
+      'deep_st_stored':
+          'حدث سابقاً وحُفظ، لكنه غير موجود الآن. قد يكون متقطعاً أو قد يكون انتهى: امسح الأكواد، ثم امشِ بالسيارة وأعد القراءة لتعرف.',
+      'deep_st_pending': 'رُصد مرة ولم يتأكد بعد. إن لم يتكرر يزول وحده.',
+      'deep_st_lamp': 'هذا هو العطل الذي يُشعل لمبة التحذير.',
+      'dtc_maker_code':
+          'رمز خاص بالشركة المصنّعة: معناه الدقيق موجود في أجهزة الوكالة وليس في قوائم الرموز العامة. اضغط "اسأل الميكانيكي الذكي" بالأسفل لتحصل على شرح، أو أعطِ الرمز للورشة كما هو.',
+      'ask_ai_codes': 'اسأل الميكانيكي الذكي عن هذه الأكواد',
       'deep_check': 'فحص عميق',
       'deep_title': '{module} — فحص عميق',
       'deep_reading': 'جارٍ قراءة كل ما تحفظه هذه الوحدة…',
@@ -1950,6 +2072,33 @@ class AppLocalizations {
       // Code detail / solution screens
       'code_details': 'تفاصيل الرمز',
       'what_this_means': 'ماذا يعني هذا',
+      'dtc_guide_title': 'شرح العطل بالصور',
+      'dtc_guide_what': 'ما وظيفة هذه القطعة؟',
+      'dtc_guide_fault': 'ماذا حدث؟',
+      'dtc_guide_causes': 'الأسباب المحتملة، الأكثر شيوعاً أولاً',
+      'dtc_guide_causes_note':
+          'الرمز يسمّي العطل لا القطعة التالفة. فحص الورشة يؤكد أيّ هذه '
+          'الأسباب هو.',
+      'faults_all_title': 'أعطال السيارة',
+      'faults_all_sub_one': 'عطل واحد. اضغط عليه لترى الشرح.',
+      'faults_all_sub_n': '{n} أعطال. اضغط على أي عطل لترى الشرح.',
+      'faults_all_engine': 'المحرك والانبعاثات',
+      'faults_all_none': 'لم يُقرأ أي عطل.',
+      'faults_all_open_hint': 'عرض كل الأعطال',
+      'module_cluster': 'لوحة العدادات',
+      'module_crash_sensor': 'حساس الاصطدام',
+      'dtc_guide_symptoms': 'ما قد تلاحظه',
+      'dtc_guide_ignored': 'ماذا لو أهملته؟',
+      'dtc_guide_where': 'أين تقع في السيارة؟',
+      'dtc_guide_where_note': 'الموقع المعتاد، ويختلف من سيارة لأخرى.',
+      'dtc_guide_illustration':
+          'رسم توضيحي: شكل القطعة الحقيقي يختلف من سيارة لأخرى. '
+          'اضغط على الصورة لتكبيرها.',
+      'dtc_guide_zoom': 'اضغط للتكبير',
+      'dtc_guide_open': 'شرح مفصّل بالصور',
+      'dtc_guide_general':
+          'لا يمكن تحديد القطعة بعينها من هذا الرمز وحده، لذلك نشرح هنا '
+          'النظام الذي ينتمي إليه.',
       'severity_label': 'درجة الخطورة',
       'cause_label': 'السبب',
       'cause_o2_catalyst': 'عطل في حساس الأكسجين أو خلل في المحوّل الحفّاز',
@@ -2086,6 +2235,12 @@ class AppLocalizations {
       'eh_trim_oneBank':
           'الجهة {bank} فقط فيها خلل: شيء في هذا الجانب من المحرك — تسريب في السحب، أو بخاخ، أو حساس الأكسجين الخاص بها.',
       'eh_trim_unknown': 'هذه السيارة لم تعطِ قيم تصحيح الوقود.',
+      'gm_probe_running': 'جارٍ سؤال وحدات سيارة GM هذه…',
+      'gm_probe_title': 'وحدات سيارة GM هذه',
+      'gm_probe_hint':
+          'سُئل كل عنوان تشخيص من عناوين GM عمّا فيه وعن أعطاله، وتظهر الإجابات كما وصلت تماماً (دون تغيير أي شيء في السيارة). GM لا تنشر هذه البيانات: انسخها وأرسلها لنا لنبني دعم ABS والإيرباق والهيكل لسيارتك.',
+      'gm_probe_none':
+          'لم تُجب أي وحدة من وحدات GM. شغّل السويتش (أو المحرك) وحاول مرة أخرى، وإن لم يتغيّر شيء انسخ سجل التشخيص وأرسله لنا.',
       'bmw_probe_running': 'جارٍ فحص وحدات هذه الـ BMW…',
       'bmw_probe_title': 'الوحدات في هذه الـ BMW',
       'bmw_probe_hint':
@@ -2524,6 +2679,24 @@ class AppLocalizations {
       'ai_thinking': 'جارٍ قراءة الأكواد…',
       'ai_input_hint': 'اسأل عن سيارتك…',
       'ai_send': 'إرسال',
+      'ai_voice_ask': 'اسأل بصوتك',
+      'ai_voice_listening': 'أستمع إليك… {t}',
+      'ai_voice_transcribing': 'جارٍ كتابة سؤالك…',
+      'ai_voice_cancel': 'إلغاء التسجيل',
+      'ai_voice_send': 'إرسال التسجيل',
+      'ai_voice_listen': 'استمع',
+      'ai_voice_stop': 'إيقاف',
+      'ai_voice_no_mic':
+          'الميكروفون غير متاح. اسمح للتطبيق باستخدامه من إعدادات الهاتف.',
+      'ai_voice_nothing_heard':
+          'لم أسمع سؤالاً. قرّب الهاتف منك وحاول مرة أخرى.',
+      'ai_voice_no_voice':
+          'لا يوجد في هاتفك صوت لهذه اللغة. أضف صوتاً من إعدادات تحويل النص '
+          'إلى كلام في الهاتف.',
+      'ai_voice_error_notConfigured':
+          'الأسئلة الصوتية غير متاحة بعد. يمكنك كتابة سؤالك.',
+      'ai_voice_error_failed':
+          'تعذّرت كتابة سؤالك. حاول مجدداً أو اكتبه.',
       'ai_suggest_drive': 'هل أستطيع قيادتها الآن؟',
       'ai_suggest_cost': 'كم تكلفة الإصلاح تقريباً؟',
       'ai_suggest_diy': 'هل أستطيع إصلاحها بنفسي؟',

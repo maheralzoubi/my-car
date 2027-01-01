@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+<g fill="#25222F" stroke="#ECEAF4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+<rect x="14" y="80" width="30" height="40" rx="5"/>
+<circle cx="82" cy="100" r="46"/>
+<circle cx="82" cy="100" r="32" fill="#1B1926" stroke="#F4C58A"/>
+<circle cx="82" cy="100" r="46" fill="#F4C58A" fill-opacity=".16" stroke="none"/>
+<path d="M82 100c0-12 6-20 16-24M82 100c10-6 20-4 26 4M82 100c8 8 8 18 2 28M82 100c-10 6-20 4-26-4M82 100c-8-8-8-18-2-28" fill="none" stroke="#F4C58A" stroke-width="2"/>
+<circle cx="82" cy="100" r="6" fill="#322E40"/>
+<path d="M128 92h50M128 108h50" fill="none" stroke="#ECEAF4" stroke-width="2.5"/>
+<path d="M136 100h30m-7-6l7 6-7 6" fill="none" stroke="#9B8CFF" stroke-width="2"/>
+<path d="M178 82l26 18-26 18z" fill="#322E40"/>
+<path d="M204 84v32" fill="none" stroke="#ECEAF4" stroke-width="2.5"/>
+<path d="M204 92h30M204 108h30" fill="none" stroke="#ECEAF4" stroke-width="2.5"/>
+<rect x="234" y="24" width="22" height="152" rx="8"/>
+<path d="M256 44h40M256 64h40M256 136h40M256 156h40" fill="none" stroke="#ECEAF4" stroke-width="2.5"/>
+<path d="M256 54h40M256 146h40" fill="none" stroke="#A39FB5" stroke-width="2" stroke-dasharray="3 5"/>
+</g>
+</svg>

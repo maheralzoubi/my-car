@@ -6,7 +6,6 @@ import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/services/ai_mechanic_service.dart';
-import '../../../../../core/services/dtc_advice.dart';
 import '../../../../../core/services/dtc_history_service.dart';
 import '../../../../../core/services/dtc_repository.dart';
 import '../../../../../core/services/engine_checks.dart';
@@ -16,6 +15,7 @@ import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
 import 'freeze_frame_info.dart';
+import 'open_code_detail.dart';
 
 // ── Bidi helper ───────────────────────────────────────────────────────────────
 
@@ -282,6 +282,8 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
 
     try {
       final codes = await OBDService.instance.getDtcs();
+      // Nothing answered: that is not a car without faults.
+      if (OBDService.instance.dtcsUnread) throw StateError('faults unread');
       final history = DtcHistoryService.instance;
       await history.ensureLoaded();
       if (!mounted) return;
@@ -419,19 +421,7 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     }
   }
 
-  String _severityFromCode(String code) {
-    // The advice's driving verdict, so the list never calls a loose fuel
-    // cap critical while its solution screen says the car is safe to drive.
-    final fromAdvice = DtcAdvice.lookup(code)?.severity;
-    if (fromAdvice != null) return fromAdvice;
-    if (code.length < 2) return 'warning';
-    // P0xxx/C0xxx/B0xxx/U0xxx = SAE standard = treat as critical
-    // P1xxx/C1xxx etc = manufacturer specific = info
-    final digit = code.length > 1 ? code[1] : '0';
-    if (digit == '0') return 'critical';
-    if (digit == '1') return 'info';
-    return 'warning';
-  }
+  String _severityFromCode(String code) => dtcSeverityFor(code);
 
   /// Localized label for an internal system / filter id ('All', 'Engine', …).
   String _systemLabel(String system) {

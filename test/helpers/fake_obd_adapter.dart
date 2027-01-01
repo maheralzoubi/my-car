@@ -141,8 +141,15 @@ class FakeOBDAdapter implements OBDAdapter {
   }
 
   @override
+  bool sharesStandardObd = true;
+
+  /// When true, [getDtcs] throws: no computer gave its faults.
+  bool dtcsUnreadable = false;
+
+  @override
   Future<List<String>> getDtcs() async {
     getDtcsCalled = true;
+    if (dtcsUnreadable) throw StateError('FakeOBDAdapter: faults unreadable');
     return List<String>.from(dtcsToReturn);
   }
 
@@ -190,6 +197,21 @@ class FakeOBDAdapter implements OBDAdapter {
 
   /// Returned by [readServiceData].
   Map<int, List<int>> serviceDataToReturn = const {};
+
+  /// Returned by [probeGmModules]; how many times it ran.
+  List<GmModuleProbe>? gmProbesToReturn = const [];
+  int gmProbeRuns = 0;
+
+  @override
+  Future<List<GmModuleProbe>?> probeGmModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    gmProbeRuns++;
+    onProgress?.call(1, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    return gmProbesToReturn;
+  }
 
   /// Returned by [inspectModule], unless [reportsByModule] has the module;
   /// every module inspected is recorded.

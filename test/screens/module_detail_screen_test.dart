@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/services/obd_service.dart';
+import 'package:mycar/modules/home/presentation/pages/aiMechanicScreen/module_chat.dart';
 import 'package:mycar/modules/home/presentation/pages/moduleDetailScreen/module_detail_screen.dart';
 
 import '../helpers/fake_obd_adapter.dart';
@@ -131,6 +132,76 @@ void main() {
     expect(copied, contains('B0001 status af'));
     expect(copied, contains('Part number: 89170-0R100'));
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  group('explained in plain words', () {
+    const bmwVin = 'WBA6A0C50ED000001';
+    // A BMW body fault, failing now and lighting the lamp: six hex digits
+    // that no public list describes.
+    const body = ModuleReport(
+      module: VehicleModule.body,
+      address: ModuleAddress.bmw(0x40),
+      faults: [DtcRecord('930A12', 0x89, '930A12')],
+      snapshots: {'930A12': '5904930A1289010203'},
+    );
+
+    testWidgets('a maker code says what it is, each status is a sentence, '
+        'and no failure type is invented from its last digits', (
+      tester,
+    ) async {
+      fake.reportToReturn = body;
+      await open(tester, vin: bmwVin);
+      expect(find.text('930A12'), findsOneWidget);
+      expect(
+        find.textContaining('its exact meaning is in the dealer'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('happening right now'), findsOneWidget);
+      expect(find.textContaining('turns the warning lamp on'), findsOneWidget);
+      expect(find.text('Short to battery'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Explain this report'),
+        300,
+        scrollable: _list,
+      );
+      expect(find.text('Explain this report'), findsOneWidget);
+    });
+
+    testWidgets('addresses and raw snapshots are folded away for the '
+        'workshop', (tester) async {
+      fake.reportToReturn = body;
+      await open(tester, vin: bmwVin);
+      expect(find.textContaining('5904930A12'), findsNothing);
+      expect(find.textContaining('6F1'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Technical details (for the workshop)'),
+        300,
+        scrollable: _list,
+      );
+      await tester.tap(find.text('Technical details (for the workshop)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('5904930A12'), findsOneWidget);
+      expect(find.textContaining('body: 6F1'), findsOneWidget);
+    });
+
+    test('the AI mechanic gets each fault with its module and status in '
+        'words', () {
+      final codes = moduleAiCodes(VehicleModule.body, body.faults);
+      expect(codes.single.code, '930A12');
+      expect(codes.single.module, 'body');
+      expect(codes.single.pending, isFalse);
+      expect(codes.single.description, contains('failing right now'));
+      expect(codes.single.description, contains('turns the warning lamp on'));
+      expect(codes.single.description, isNot(contains('failure type')));
+    });
+
+    test('a lamp\'s engine codes are not tagged with its module', () {
+      final codes = lampAiCodes(VehicleModule.body, ['930A12', '~P0301']);
+      expect(codes[0].module, 'body');
+      expect(codes[1].code, 'P0301');
+      expect(codes[1].module, isNull);
+      expect(codes[1].pending, isTrue);
+    });
   });
 
   group('BMW: the central crash sensor (ICM)', () {

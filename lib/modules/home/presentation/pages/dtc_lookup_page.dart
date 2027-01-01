@@ -6,6 +6,7 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/dtc_repository.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/ui_kit/ui_kit.dart';
+import 'diagnosticCodesScreen/open_code_detail.dart';
 
 class DtcLookupPage extends StatefulWidget {
   const DtcLookupPage({super.key});
@@ -19,6 +20,9 @@ class _DtcLookupPageState extends State<DtcLookupPage> {
   final _repository = DtcRepository();
 
   String? _result;
+
+  /// The code [_result] describes.
+  String? _resultCode;
   String? _error;
   bool _isLoading = false;
 
@@ -61,6 +65,7 @@ class _DtcLookupPageState extends State<DtcLookupPage> {
           _error = noDescMsg;
         } else {
           _result = description;
+          _resultCode = code;
           _error = null;
         }
       });
@@ -209,6 +214,19 @@ class _DtcLookupPageState extends State<DtcLookupPage> {
           ),
           SizedBox(height: 10.h),
           Text(description, style: AppTextStyles.body),
+          if (_resultCode != null && hasCodeDetail(_resultCode!)) ...[
+            SizedBox(height: 14.h),
+            KitButton(
+              key: const Key('dtc_lookup_explain'),
+              label: context.tr('dtc_guide_open'),
+              icon: Icons.image_search_outlined,
+              onPressed: () => openCodeDetail(
+                context,
+                code: _resultCode!,
+                description: description,
+              ),
+            ),
+          ],
         ],
       ),
     );

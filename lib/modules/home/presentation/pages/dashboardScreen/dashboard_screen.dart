@@ -16,7 +16,10 @@ import '../../../../../core/services/vin_decoder.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
+import '../aiMechanicScreen/module_chat.dart';
+import '../diagnosticCodesScreen/open_code_detail.dart';
 import '../moduleDetailScreen/module_detail_screen.dart';
+import 'all_faults_screen.dart';
 import 'obd_gauge.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -63,6 +66,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // 07, '~'-prefixed). The health card counts codes, not lit lamps.
   int _confirmedDtcs = 0;
   int _pendingDtcs = 0;
+
+  // The codes those two count, as the scan returned them ('~' = pending):
+  // what the fault line opens.
+  List<String> _engineCodes = const [];
 
   // Fault codes of the modules a standard scan can't reach (ABS, airbag…),
   // read per module once the VIN says whose addresses to use. A module
@@ -134,6 +141,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       } else if (connected) {
         // Same link: just make sure live polling is running.
         OBDService.instance.startPolling();
+        // A discovery sweep there may have found this car's modules.
+        if (_modules.isEmpty) _scanModules();
       }
       setState(() {});
     });
@@ -264,6 +273,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!mounted) return;
     setState(() => _modules = {});
     _scanModules();
+  }
+
+  /// The VIN was read but nothing is known about where this maker keeps
+  /// its modules. A discovery sweep of the car can find out — except on GM,
+  /// whose modules sit where the sweep must not go.
+  bool get _modulesUnknown =>
+      _vin != null &&
+      OBDService.instance.isInitialized &&
+      OBDService.instance.profileFor(_vin) == null &&
+      !VehicleProfile.isGmVin(_vin);
+
+  Widget _buildFindModulesCard() => _noticeCard(
+    key: const ValueKey('dash_find_modules'),
+    icon: Icons.travel_explore_rounded,
+    text: context.tr('modules_unknown'),
+    onTap: _openConnectionScreen,
+  );
+
+  Widget _noticeCard({
+    required Key key,
+    required IconData icon,
+    required String text,
+    VoidCallback? onTap,
+  }) {
+    const tone = KitTone.warn;
+    return KitCard(
+      key: key,
+      accent: tone.solid,
+      color: Color.alphaBlend(tone.soft, KitColors.card),
+      onTap: onTap,
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      child: Row(
+        children: [
+          Icon(icon, color: tone.color, size: 20.r),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Text(
+              text,
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tone.color,
+              ),
+            ),
+          ),
+          if (onTap != null)
+            Icon(Icons.chevron_right_rounded, color: tone.color, size: 20.r),
+        ],
+      ),
+    );
   }
 
   Widget _buildMakerCard() {
@@ -451,6 +509,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _scanningDtcs = false;
       _confirmedDtcs = codes.length - pendingCount;
       _pendingDtcs = pendingCount;
+      _engineCodes = rawCodes;
       warningLights = [
         // Check engine: MIL on or any confirmed P-code (see above).
         {'label': 'check_engine',
@@ -640,12 +699,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             if (_vin != null) ...[
                               _buildVinCard(),
                               SizedBox(height: 12.h),
+                              if (_modulesUnknown) ...[
+                                _buildFindModulesCard(),
+                                SizedBox(height: 12.h),
+                              ],
                             ] else if (_vinMissing) ...[
                               _buildMakerCard(),
                               SizedBox(height: 12.h),
                             ],
                             if (MaintenanceService.instance.dueCount > 0) ...[
                               _buildMaintenanceAlert(),
+                              SizedBox(height: 12.h),
+                            ],
+                            if (!OBDService.instance.sharesStandardObd) ...[
+                              _noticeCard(
+                                key: const ValueKey('dash_modules_only'),
+                                icon: Icons.electric_car_rounded,
+                                text: context.tr('dash_modules_only'),
+                              ),
                               SizedBox(height: 12.h),
                             ],
                             _buildHealthCard(),
@@ -1218,7 +1289,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// No fault list was read, from the engine or any module: a score would
+  /// call a car nobody has checked "excellent".
+  bool get _healthUnknown =>
+      OBDService.instance.dtcsUnread &&
+      !_modules.values.any((m) => m.wasRead);
+
   Widget _buildHealthConnected() {
+    if (_healthUnknown) {
+      return Column(
+        key: const ValueKey('dash_health_unknown'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          KitCaption(context.tr('dash_overall_health')),
+          SizedBox(height: 4.h),
+          Text(
+            context.tr('dash_health_unknown'),
+            style: AppTextStyles.label.copyWith(color: KitTone.warn.color),
+          ),
+        ],
+      );
+    }
     final score = _healthScore;
     final label = _healthLabel;
     final tone = _healthTone;
@@ -1278,15 +1369,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Every fault the health card counts, in one list: the engine's and
+  /// each module's. Each one opens its illustrated explanation.
+  void _openAllFaults() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/all-faults'),
+        builder: (_) => AllFaultsScreen(
+          engineCodes: _engineCodes,
+          moduleCodes: {
+            for (final e in _modules.entries)
+              if (e.value.dtcs.isNotEmpty) e.key: e.value.dtcs,
+          },
+          vin: _vin,
+          repository: _dtcRepo,
+        ),
+      ),
+    );
+  }
+
   Widget _buildFaultLine(int confirmed, int pending) {
     final tone = confirmed > 0 ? KitTone.orange : KitTone.warn;
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-      decoration: BoxDecoration(
+    return Semantics(
+      button: true,
+      hint: context.tr('faults_all_open_hint'),
+      child: Material(
         color: tone.soft,
         borderRadius: BorderRadius.circular(12.r),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('dash_fault_line'),
+          onTap: _openAllFaults,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+            child: _faultLineContent(confirmed, pending, tone),
+          ),
+        ),
       ),
-      child: Row(
+    );
+  }
+
+  Widget _faultLineContent(int confirmed, int pending, KitTone tone) {
+    return Row(
         children: [
           Icon(Icons.warning_amber_rounded, color: tone.color, size: 16.r),
           SizedBox(width: 8.w),
@@ -1316,8 +1440,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               tone: KitTone.warn,
             ),
           ],
+          SizedBox(width: 6.w),
+          Icon(Icons.chevron_right_rounded, color: tone.color, size: 18.r),
         ],
-      ),
     );
   }
 
@@ -2001,6 +2126,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     repo: repo,
                     langCode: langCode,
                     isArabic: isArabic,
+                    // Engine codes on a lamp came from the standard scan,
+                    // not from the lamp's module.
+                    module: codes[i].startsWith('P')
+                        ? null
+                        : _lampModules[label],
+                    maker: OBDService.instance.profileFor(_vin)?.id,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 8.h),
+                child: KitButton(
+                  label: ctx.tr('ask_ai_codes'),
+                  icon: Icons.auto_awesome_rounded,
+                  onPressed: () => openModuleChat(
+                    ctx,
+                    _vin,
+                    lampAiCodes(_lampModules[label], codes),
                   ),
                 ),
               ),
@@ -2515,12 +2658,20 @@ class _DtcDetailCard extends StatefulWidget {
     required this.repo,
     required this.langCode,
     required this.isArabic,
+    this.module,
+    this.maker,
   });
 
   final String code;
   final DtcRepository repo;
   final String langCode;
   final bool isArabic;
+
+  /// The module the code was read from, when it was not the standard scan.
+  final VehicleModule? module;
+
+  /// The car's maker (a `VehicleProfile.id`), when known.
+  final String? maker;
 
   @override
   State<_DtcDetailCard> createState() => _DtcDetailCardState();
@@ -2551,6 +2702,20 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
     });
   }
 
+  /// Whether the details screen can explain this code: a well-formed
+  /// trouble code, or any code whose module is known.
+  bool get _explainable => widget.module != null || hasCodeDetail(widget.code);
+
+  void _openExplanation() {
+    openCodeDetail(
+      context,
+      code: widget.code,
+      description: (widget.isArabic ? _arDesc : null) ?? _enDesc,
+      module: widget.module,
+      maker: widget.maker,
+    );
+  }
+
   void _openYoutube() {
     final query = Uri.encodeComponent('${widget.code} car fix how to');
     final url = Uri.parse('https://www.youtube.com/results?search_query=$query');
@@ -2559,7 +2724,12 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
 
   @override
   Widget build(BuildContext context) {
-    final en = _enDesc ?? context.tr('dtc_no_description');
+    // A maker's own numbering ("930A12") is in no public list: say what it
+    // is rather than "no description".
+    final makerCode = !RegExp(r'^[PCBU][0-9A-F]{4}').hasMatch(widget.code);
+    final en =
+        _enDesc ??
+        context.tr(makerCode ? 'dtc_maker_code' : 'dtc_no_description');
     final showAr = widget.isArabic && _arDesc != null && _arDesc != _enDesc;
     return Padding(
       padding: EdgeInsets.only(bottom: 12.h),
@@ -2646,6 +2816,27 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
                   fontWeight: FontWeight.w400,
                   height: 1.5,
                   color: showAr ? AppColors.textSecondary : AppColors.textLight,
+                ),
+              ),
+            ],
+            if (_explainable) ...[
+              SizedBox(height: 6.h),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: Key('lamp_explain_${widget.code}'),
+                  onPressed: _openExplanation,
+                  icon: Icon(Icons.image_search_outlined, size: 18.r),
+                  label: Text(context.tr('dtc_guide_open')),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.accentCyan,
+                    padding: EdgeInsets.symmetric(horizontal: 4.w),
+                    minimumSize: Size(0, 40.r),
+                    textStyle: AppTextStyles.label.copyWith(
+                      fontSize: 13.sp,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ],

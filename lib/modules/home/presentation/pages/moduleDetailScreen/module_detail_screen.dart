@@ -3,11 +3,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../../core/constants/app_colors.dart';
+import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/ai_mechanic_service.dart';
 import '../../../../../core/services/dtc_repository.dart';
 import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
+import '../aiMechanicScreen/module_chat.dart';
+import '../diagnosticCodesScreen/open_code_detail.dart';
 
 /// Deep check of one module (airbag, ABS, steering, body…): what it is,
 /// every fault it holds with its full status, every part it watches and
@@ -129,6 +133,12 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
                               SizedBox(height: 12.h),
                               ..._moduleBody(e),
                             ],
+                            if (_allFaults.isNotEmpty) ...[
+                              SizedBox(height: 16.h),
+                              _explainButton(),
+                            ],
+                            SizedBox(height: 16.h),
+                            _technical(),
                             SizedBox(height: 16.h),
                             KitCaption(context.tr('deep_note')),
                           ],
@@ -206,8 +216,64 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
     _faults(r),
     SizedBox(height: 16.h),
     _monitored(r),
-    if (r.snapshots.isNotEmpty) ...[SizedBox(height: 16.h), _snapshots(r)],
   ];
+
+  /// Every report read on this screen: the module, then any extra one.
+  List<ModuleReport> get _reports => [?_report, ..._extras];
+
+  /// Every fault on this screen, each with the module it came from.
+  List<AiCode> get _allFaults => [
+    for (final r in _reports)
+      ...moduleAiCodes(r.module, r.faults, descriptions: _descriptions),
+  ];
+
+  /// Hands every fault on this screen to the AI mechanic, which starts by
+  /// explaining each one in plain words.
+  Widget _explainButton() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      KitButton(
+        label: context.tr('deep_explain_ai'),
+        icon: Icons.auto_awesome_rounded,
+        onPressed: () => openModuleChat(context, widget.vin, _allFaults),
+      ),
+      SizedBox(height: 6.h),
+      Text(context.tr('deep_explain_ai_hint'), style: AppTextStyles.caption),
+    ],
+  );
+
+  /// Addresses and raw snapshots: what a workshop's tool would want, folded
+  /// away so the owner is not faced with hex first.
+  Widget _technical() => KitCard(
+    padding: EdgeInsets.zero,
+    child: Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        title: Text(
+          context.tr('deep_technical'),
+          style: AppTextStyles.label.copyWith(fontWeight: FontWeight.w700),
+        ),
+        childrenPadding: EdgeInsets.fromLTRB(14.w, 0, 14.w, 14.h),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(context.tr('deep_technical_hint'), style: AppTextStyles.caption),
+          for (final r in _reports) ...[
+            SizedBox(height: 10.h),
+            SelectableText(
+              '${r.module.name}: ${r.address.requestHex} → '
+              '${r.address.responseHex}',
+              textDirection: TextDirection.ltr,
+              style: AppTextStyles.caption.copyWith(fontFamily: 'monospace'),
+            ),
+            if (r.snapshots.isNotEmpty) ...[
+              SizedBox(height: 6.h),
+              _snapshots(r),
+            ],
+          ],
+        ],
+      ),
+    ),
+  );
 
   /// Names a second module and says why it is on this screen.
   Widget _extraHeader(VehicleModule m) => Column(
@@ -260,15 +326,14 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          SizedBox(height: 6.h),
-          Text(
-            silent
-                ? r.faultsRefusal!
-                : '${context.tr('deep_address')}: ${r.address.requestHex} → '
-                      '${r.address.responseHex}',
-            textDirection: TextDirection.ltr,
-            style: AppTextStyles.caption.copyWith(fontFamily: 'monospace'),
-          ),
+          if (silent) ...[
+            SizedBox(height: 6.h),
+            Text(
+              r.faultsRefusal!,
+              textDirection: TextDirection.ltr,
+              style: AppTextStyles.caption.copyWith(fontFamily: 'monospace'),
+            ),
+          ],
         ],
       ),
     );
@@ -287,6 +352,8 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
   };
 
   Widget _identity(ModuleReport r) => _section(context.tr('deep_identity'), [
+    Text(context.tr('deep_identity_hint'), style: AppTextStyles.caption),
+    SizedBox(height: 6.h),
     for (final e in r.identity.entries)
       Padding(
         padding: EdgeInsets.symmetric(vertical: 3.h),
@@ -316,17 +383,69 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
   // ── Faults ──────────────────────────────────────────────────────────────
 
   Widget _faults(ModuleReport r) => _section(context.tr('deep_faults'), [
+    if (r.faultsRefusal == null && r.faults.isNotEmpty) ...[
+      Text(context.tr('deep_faults_hint'), style: AppTextStyles.caption),
+      SizedBox(height: 4.h),
+    ],
     if (r.faultsRefusal != null)
       Text(context.tr('deep_faults_unread'), style: AppTextStyles.caption)
     else if (r.faults.isEmpty)
       Text(context.tr('deep_no_faults'), style: AppTextStyles.caption)
     else
-      for (final f in r.faults) _faultRow(f),
+      for (final f in r.faults) _faultRow(r.module, f),
   ]);
 
-  Widget _faultRow(DtcRecord f) {
+  /// Opens the illustrated explanation of [f]. Its code may be the maker's
+  /// own numbering, so the module it was read from goes along: the details
+  /// screen then explains that module's system.
+  void _openFault(VehicleModule module, DtcRecord f) {
+    final lang = Localizations.localeOf(context).languageCode;
+    // Six bare hex digits are a maker's fault number even when they happen
+    // to begin like an SAE code ("C0FFEE"): show them whole, never cut to
+    // five characters.
+    final ownNumbering = RegExp(r'^[0-9A-F]{6}$').hasMatch(f.code);
+    final sae = ownNumbering || !hasCodeDetail(f.saeCode ?? '')
+        ? null
+        : f.saeCode;
+    final title =
+        _descriptions[f.saeCode] ??
+        context.tr('deep_maker_code_title').replaceAll('{make}', _make);
+    final failure = failureTypeText(f.failureType, lang);
+    Navigator.pushNamed(
+      context,
+      AppRoutes.codeDetail,
+      arguments: <String, dynamic>{
+        'code': sae ?? f.code,
+        'title': title,
+        'title_ar': title,
+        'description': failure ?? title,
+        'description_ar': failure ?? title,
+        'severity': sae != null
+            ? dtcSeverityFor(sae)
+            : (f.activeNow || f.lampOn ? 'warning' : 'info'),
+        'system': widget.title,
+        'system_ar': widget.title,
+        'pending': f.pending && !f.confirmed,
+        'module': module.name,
+      },
+    );
+  }
+
+  Widget _faultRow(VehicleModule module, DtcRecord f) {
     final lang = Localizations.localeOf(context).languageCode;
     final ftb = failureTypeText(f.failureType, lang);
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        key: Key('deep_fault_${module.name}_${f.code}'),
+        borderRadius: BorderRadius.circular(10.r),
+        onTap: () => _openFault(module, f),
+        child: _faultBody(f, ftb),
+      ),
+    );
+  }
+
+  Widget _faultBody(DtcRecord f, String? ftb) {
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 6.h),
       child: Column(
@@ -338,7 +457,14 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
             style: AppTextStyles.label.copyWith(fontWeight: FontWeight.w700),
           ),
           if (_descriptions[f.saeCode] != null)
-            Text(_descriptions[f.saeCode]!, style: AppTextStyles.caption),
+            Text(_descriptions[f.saeCode]!, style: AppTextStyles.caption)
+          else
+            Text(
+              context
+                  .tr(f.saeCode == null ? 'deep_maker_code' : 'deep_no_desc')
+                  .replaceAll('{make}', _make),
+              style: AppTextStyles.caption,
+            ),
           if (ftb != null)
             Text(
               ftb,
@@ -359,6 +485,41 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
                 KitChip(context.tr('deep_pending'), tone: KitTone.warn),
             ],
           ),
+          for (final key in [
+            if (f.activeNow) 'deep_st_active',
+            if (f.confirmed && !f.activeNow) 'deep_st_stored',
+            if (f.pending && !f.confirmed && !f.activeNow) 'deep_st_pending',
+            if (f.lampOn) 'deep_st_lamp',
+          ])
+            Padding(
+              padding: EdgeInsets.only(top: 4.h),
+              child: Text('• ${context.tr(key)}', style: AppTextStyles.caption),
+            ),
+          SizedBox(height: 6.h),
+          Row(
+            children: [
+              Icon(
+                Icons.image_search_outlined,
+                size: 16.r,
+                color: AppColors.accentCyan,
+              ),
+              SizedBox(width: 6.w),
+              Flexible(
+                child: Text(
+                  context.tr('dtc_guide_open'),
+                  style: AppTextStyles.caption.copyWith(
+                    color: AppColors.accentCyan,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 16.r,
+                color: AppColors.accentCyan,
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -375,6 +536,8 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
           style: AppTextStyles.caption,
         )
       else ...[
+        Text(context.tr('deep_monitored_hint'), style: AppTextStyles.caption),
+        SizedBox(height: 6.h),
         Text(
           context
               .tr('deep_monitored_count')
@@ -428,19 +591,30 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
 
   // ── Snapshots ───────────────────────────────────────────────────────────
 
-  Widget _snapshots(ModuleReport r) => _section(context.tr('deep_snapshots'), [
-    Text(context.tr('deep_snapshots_hint'), style: AppTextStyles.caption),
-    SizedBox(height: 6.h),
-    for (final e in r.snapshots.entries)
-      SelectableText(
-        '${e.key}: ${e.value}',
-        textDirection: TextDirection.ltr,
-        style: AppTextStyles.caption.copyWith(
-          fontFamily: 'monospace',
-          color: AppColors.accentCyan,
-        ),
+  Widget _snapshots(ModuleReport r) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        context.tr('deep_snapshots'),
+        style: AppTextStyles.label.copyWith(fontWeight: FontWeight.w700),
       ),
-  ]);
+      Text(context.tr('deep_snapshots_hint'), style: AppTextStyles.caption),
+      SizedBox(height: 6.h),
+      for (final e in r.snapshots.entries)
+        SelectableText(
+          '${e.key}: ${e.value}',
+          textDirection: TextDirection.ltr,
+          style: AppTextStyles.caption.copyWith(
+            fontFamily: 'monospace',
+            color: AppColors.accentCyan,
+          ),
+        ),
+    ],
+  );
+
+  /// The car's maker, for "a BMW code"; "the maker" when unknown.
+  String get _make =>
+      AiVehicle.of(widget.vin).make ?? context.tr('deep_the_maker');
 
   Widget _section(String title, List<Widget> children) => KitCard(
     padding: EdgeInsets.all(14.r),
