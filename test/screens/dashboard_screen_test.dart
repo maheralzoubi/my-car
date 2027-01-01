@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -789,6 +790,114 @@ void main() {
         await unmount(tester);
       });
 
+      testWidgets('[$lang] BMW: a fault in the crash sensor (ICM) lights the '
+          'airbag lamp, and clearing the lamp clears both modules',
+          (tester) async {
+        final bmw = FakeOBDAdapter()
+          ..vinToReturn = 'WBA6A0C50ED000001'
+          ..clearModuleResult = const CommandResult(CommandStatus.done)
+          ..moduleResults = const [
+            // The ACSM itself is clean…
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+            // …the fault sits in the ICM's central crash sensor.
+            ModuleScanResult(VehicleModule.crashSensor, ModuleScanStatus.read, [
+              '931C20',
+            ]),
+          ];
+        addTearDown(bmw.dispose);
+        await mountConnected(tester, locale: locale, adapter: bmw);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(lit(tester, 'airbag', locale), isTrue);
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('airbag', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('931C20'), findsWidgets);
+
+        final clear = find.ancestor(
+          of: find.text(tr('clear_module', locale)),
+          matching: find.byType(KitButton),
+        );
+        tester.widget<KitButton>(clear).onPressed!();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(
+          find.widgetWithText(TextButton, tr('clear_module', locale)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(bmw.clearedModules,
+            [VehicleModule.airbag, VehicleModule.crashSensor]);
+        await tester.pump(const Duration(seconds: 9));
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] a BMW body code is explained instead of "no '
+          'description", with the AI mechanic one tap away', (tester) async {
+        final bmw = FakeOBDAdapter()
+          ..vinToReturn = 'WBA6A0C50ED000001'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.body, ModuleScanStatus.read, [
+              '930A12',
+            ]),
+          ];
+        addTearDown(bmw.dispose);
+        await mountConnected(tester, locale: locale, adapter: bmw);
+        await tester.pump(const Duration(seconds: 1));
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('body', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.textContaining('930A12'), findsWidgets);
+        // The description lookup reads the bundled dictionary: real I/O,
+        // which also lets the fault alert start its sound player. Those
+        // platform channels succeed with nothing here (as in the flow
+        // tests).
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.allMessagesHandler = (channel, mockHandler, message) {
+          if (mockHandler != null) return mockHandler(message);
+          if (channel.startsWith('xyz.luan/audioplayers') ||
+              channel == 'dexterous.com/flutter/local_notifications') {
+            final call = codec.decodeMethodCall(message);
+            return Future.value(
+              codec.encodeSuccessEnvelope(
+                call.method == 'initialize' ? true : null,
+              ),
+            );
+          }
+          return null;
+        };
+        addTearDown(() => messenger.allMessagesHandler = null);
+        for (var i = 0; i < 5; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
+        }
+        expect(find.text(tr('dtc_maker_code', locale)), findsOneWidget);
+        expect(find.text(tr('dtc_no_description', locale)), findsNothing);
+        expect(find.text(tr('ask_ai_codes', locale)), findsOneWidget);
+        await tester.pump(const Duration(seconds: 9));
+        await unmount(tester);
+      });
+
       testWidgets('[$lang] a maker without a profile is not scanned and keeps '
           'the "N/A" lamps', (tester) async {
         final changan = FakeOBDAdapter()
@@ -804,6 +913,83 @@ void main() {
           find.byKey(const ValueKey('dash_lamp_na_airbag')),
           findsOneWidget,
         );
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] tapping the airbag lamp opens its deep check, '
+          'even when the lamp is OK', (tester) async {
+        final toyota = FakeOBDAdapter()
+          ..vinToReturn = 'JTDKN3DU0A0123456'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+          ]
+          ..reportToReturn = const ModuleReport(
+            module: VehicleModule.airbag,
+            address: ModuleAddress(0x780, 0x788),
+          );
+        addTearDown(toyota.dispose);
+        await mountConnected(tester, locale: locale, adapter: toyota);
+        await tester.pump(const Duration(seconds: 1));
+        expect(lamp(tester, 'airbag', locale).state, LampState.ok);
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('airbag', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(
+          find.text(
+            tr('deep_title', locale).replaceAll('{module}', tr('airbag', locale)),
+          ),
+          findsOneWidget,
+        );
+        expect(toyota.inspected, [VehicleModule.airbag]);
+        await tester.pump(const Duration(seconds: 1));
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] on a BMW the airbag deep check also reads the '
+          'central crash sensor (ICM)', (tester) async {
+        final bmw = FakeOBDAdapter()
+          ..vinToReturn = 'WBA6A0C50ED000001'
+          ..moduleResults = const [
+            ModuleScanResult(VehicleModule.airbag, ModuleScanStatus.read),
+            ModuleScanResult(VehicleModule.crashSensor, ModuleScanStatus.read),
+          ]
+          ..reportToReturn = const ModuleReport(
+            module: VehicleModule.airbag,
+            address: ModuleAddress.bmw(0x01),
+          );
+        addTearDown(bmw.dispose);
+        await mountConnected(tester, locale: locale, adapter: bmw);
+        await tester.pump(const Duration(seconds: 1));
+
+        final tile = find.ancestor(
+          of: find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(tr('airbag', locale)),
+          ),
+          matching: find.byType(KitLampTile),
+        );
+        await tester.ensureVisible(tile);
+        await tester.pump();
+        await tester.tap(tile);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(bmw.inspected, [
+          VehicleModule.airbag,
+          VehicleModule.crashSensor,
+        ]);
+        await tester.pump(const Duration(seconds: 1));
         await unmount(tester);
       });
 
@@ -847,6 +1033,44 @@ void main() {
           ),
           findsOneWidget,
         );
+        await unmount(tester);
+      });
+
+      testWidgets('[$lang] a readable VIN of a maker without addresses offers '
+          'the module search; a known maker does not', (tester) async {
+        Future<void> expectCard(String vin, Matcher matcher) async {
+          final car = FakeOBDAdapter()..vinToReturn = vin;
+          addTearDown(car.dispose);
+          await mountConnected(tester, locale: locale, adapter: car);
+          await tester.pump(const Duration(seconds: 1));
+          expect(
+            find.text(tr('modules_unknown', locale)),
+            matcher,
+            reason: vin,
+          );
+          expect(tester.takeException(), isNull);
+          await unmount(tester);
+        }
+
+        await expectCard('LVVDB11B1NA000001', findsOneWidget); // Chery
+        await expectCard('JTDKN3DU0A0123456', findsNothing); // Toyota
+        await expectCard('KL8AA1AB1NA000001', findsNothing); // GM
+      });
+
+      testWidgets('[$lang] a car without standard OBD-II whose faults cannot '
+          'be read is "unknown", never "excellent"', (tester) async {
+        final ev = FakeOBDAdapter()
+          ..sharesStandardObd = false
+          ..dtcsUnreadable = true;
+        addTearDown(ev.dispose);
+        await mountConnected(tester, locale: locale, adapter: ev);
+        await tester.pump(const Duration(seconds: 1));
+
+        expect(find.text(tr('dash_modules_only', locale)), findsOneWidget);
+        expect(find.text(tr('dash_health_unknown', locale)), findsOneWidget);
+        expect(find.text(tr('dash_health_excellent', locale)), findsNothing);
+        expect(find.text(tr('dash_no_issues', locale)), findsNothing);
+        expect(tester.takeException(), isNull);
         await unmount(tester);
       });
 

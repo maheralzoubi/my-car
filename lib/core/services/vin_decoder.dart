@@ -297,6 +297,170 @@ class VinDecoder {
       'MR0': 'Toyota',     'MHF': 'Toyota',   'MMB': 'Mitsubishi',
       'MNT': 'Nissan',     'MRH': 'Honda',    'MPA': 'Isuzu',
       'UU1': 'Dacia',
+
+      // ── Plants outside each maker's home market, and models the short
+      // list above missed. Without its WMI a car has no maker, so neither
+      // its ABS, airbag nor any other module is ever asked. Every entry is
+      // on the Wikibooks WMI list, and the 144 that NHTSA vPIC also lists
+      // agree with it (2026-12).
+      // Badge-engineered cars built on another maker's electronics (GR
+      // Supra WZ1 / YBC, Honda Prologue 3GP, Mazda-built Toyota 3MY) are
+      // left out: their badge's module addresses would be wrong.
+      // Toyota
+      '4T1': 'Toyota', '4T3': 'Toyota', '4T4': 'Toyota', '4TA': 'Toyota',
+      '5TB': 'Toyota', '5TD': 'Toyota', '5TE': 'Toyota', '5TF': 'Toyota',
+      '5YF': 'Toyota', '2T3': 'Toyota', '3TM': 'Toyota', '3TY': 'Toyota',
+      '7MU': 'Toyota', '7SV': 'Toyota', 'JTF': 'Toyota', 'JTK': 'Toyota',
+      'JTL': 'Toyota', 'JTP': 'Toyota', 'JT1': 'Toyota', 'JT2': 'Toyota',
+      'JT4': 'Toyota', 'JT5': 'Toyota', 'AHT': 'Toyota', '8AJ': 'Toyota',
+      '6T1': 'Toyota', 'SB1': 'Toyota', 'VNK': 'Toyota', 'XW7': 'Toyota',
+      '9BR': 'Toyota', 'MR1': 'Toyota', 'MR2': 'Toyota', 'MR3': 'Toyota',
+      'PN1': 'Toyota', 'PN2': 'Toyota', 'RKL': 'Toyota', 'RL4': 'Toyota',
+      'LFM': 'Toyota', 'LTV': 'Toyota', 'LVG': 'Toyota',
+      // Lexus
+      '2T2': 'Lexus', '58A': 'Lexus', 'JT6': 'Lexus', 'JT8': 'Lexus',
+      // Nissan
+      '1N6': 'Nissan', '3N1': 'Nissan', '3N6': 'Nissan', '3N8': 'Nissan',
+      '5N1': 'Nissan', 'JN3': 'Nissan', 'JN6': 'Nissan', 'MDH': 'Nissan',
+      'MHB': 'Nissan', 'SJN': 'Nissan', 'VSK': 'Nissan', 'VNV': 'Nissan',
+      'ADN': 'Nissan', '6F4': 'Nissan', '8AN': 'Nissan', '94D': 'Nissan',
+      'PN8': 'Nissan', 'LGB': 'Nissan', 'LJN': 'Nissan', 'Z8N': 'Nissan',
+      // Infiniti
+      'JNK': 'Infiniti', 'JNR': 'Infiniti', 'JNX': 'Infiniti',
+      '5N3': 'Infiniti', '3PC': 'Infiniti', 'SJK': 'Infiniti',
+      // Honda
+      '19X': 'Honda', '2HJ': 'Honda', '2HK': 'Honda', '3CZ': 'Honda',
+      '3HG': 'Honda', '5FN': 'Honda', '5FP': 'Honda', '5J6': 'Honda',
+      '5KB': 'Honda', '7FA': 'Honda', 'JH1': 'Honda', 'LHG': 'Honda',
+      'LUC': 'Honda', 'LVH': 'Honda', 'MAK': 'Honda', 'MHR': 'Honda',
+      'PAD': 'Honda', 'PMH': 'Honda', 'RLH': 'Honda', 'RK3': 'Honda',
+      'SHH': 'Honda', 'SHS': 'Honda', 'NLA': 'Honda', 'NFB': 'Honda',
+      '93H': 'Honda',
+      // Acura
+      '19U': 'Acura', '19V': 'Acura', '2HH': 'Acura', '2HN': 'Acura',
+      '3HD': 'Acura', '5FR': 'Acura', '5J8': 'Acura', 'JH4': 'Acura',
+      // Hyundai
+      '2HM': 'Hyundai', '5NM': 'Hyundai', '5NT': 'Hyundai', 'KMC': 'Hyundai',
+      'KMF': 'Hyundai', 'KMX': 'Hyundai', 'MB2': 'Hyundai', 'MF3': 'Hyundai',
+      'TMC': 'Hyundai', 'NLJ': 'Hyundai', 'Z94': 'Hyundai', '9BH': 'Hyundai',
+      'AC5': 'Hyundai', '95P': 'Hyundai', 'PFD': 'Hyundai', '7YA': 'Hyundai',
+      // Genesis
+      'KMT': 'Genesis', 'KMU': 'Genesis',
+      // Kia
+      '3KM': 'Kia', '3KP': 'Kia', '5XX': 'Kia', '5XY': 'Kia', 'KNC': 'Kia',
+      'KNE': 'Kia', 'KNF': 'Kia', 'LJD': 'Kia', 'MZB': 'Kia', 'U6Y': 'Kia',
+      'XWK': 'Kia',
+      // BMW
+      '3MW': 'BMW', '5YM': 'BMW', 'LBV': 'BMW', 'MMF': 'BMW', 'PM1': 'BMW',
+      'WB5': 'BMW', 'WBX': 'BMW', 'X4X': 'BMW', 'ABM': 'BMW', '98M': 'BMW',
+      // BMW M
+      '3MF': 'BMW M', '5UM': 'BMW M',
+      // MINI
+      'WMZ': 'MINI',
+      // Chevrolet
+      '1GB': 'Chevrolet', '2G1': 'Chevrolet', '2GB': 'Chevrolet',
+      '2CN': 'Chevrolet', '3G1': 'Chevrolet', '6G1': 'Chevrolet',
+      '6G3': 'Chevrolet', 'KL8': 'Chevrolet', 'KL7': 'Chevrolet',
+      'MMM': 'Chevrolet', '9BG': 'Chevrolet', '8AG': 'Chevrolet',
+      '93C': 'Chevrolet',
+      // GMC
+      '1GD': 'GMC', '2CT': 'GMC', '2GD': 'GMC', '3GK': 'GMC', '3GT': 'GMC',
+      'KL6': 'GMC',
+      // Cadillac
+      '1GE': 'Cadillac', '2G6': 'Cadillac', '2GE': 'Cadillac',
+      '3GY': 'Cadillac', 'LRE': 'Cadillac',
+      // Buick
+      '2G4': 'Buick', '3G4': 'Buick', '3G5': 'Buick', '5GA': 'Buick',
+      'KL4': 'Buick', 'LRB': 'Buick',
+      // Chevrolet (GM Korea)
+      'KLA': 'Chevrolet (GM Korea)', 'KLY': 'Chevrolet (GM Korea)',
+      // Chevrolet (SAIC-GM)
+      'LSG': 'Chevrolet (SAIC-GM)',
+      // Oldsmobile
+      '1G3': 'Oldsmobile',
+      // Hummer
+      '5GR': 'Hummer', '5GT': 'Hummer',
+      // Ford
+      '1ZV': 'Ford', '2FA': 'Ford', '2FT': 'Ford', '3FE': 'Ford', '3FM': 'Ford',
+      '3FT': 'Ford', '6FP': 'Ford', 'AFA': 'Ford', 'MNA': 'Ford', 'MNB': 'Ford',
+      'MNC': 'Ford', 'MPB': 'Ford', 'SFA': 'Ford', 'VS6': 'Ford', '8AF': 'Ford',
+      '9BF': 'Ford', 'Z6F': 'Ford', 'PE1': 'Ford', 'RHA': 'Ford', 'RL0': 'Ford',
+      // Lincoln
+      '2LM': 'Lincoln', '2LN': 'Lincoln', '3LN': 'Lincoln', '5LT': 'Lincoln',
+      // Volkswagen
+      '1V1': 'Volkswagen', '1V2': 'Volkswagen', '3VV': 'Volkswagen',
+      'AAV': 'Volkswagen', 'LFV': 'Volkswagen', 'VWV': 'Volkswagen',
+      'WV3': 'Volkswagen', 'WV4': 'Volkswagen', 'WV5': 'Volkswagen',
+      'XW8': 'Volkswagen', 'MEX': 'Volkswagen', '9BW': 'Volkswagen',
+      '8AW': 'Volkswagen', 'PPV': 'Volkswagen',
+      // Audi
+      'TRU': 'Audi', 'WU1': 'Audi', 'AAA': 'Audi', '99A': 'Audi',
+      // Mitsubishi
+      '4A3': 'Mitsubishi', '4A4': 'Mitsubishi', 'JA7': 'Mitsubishi',
+      'JE4': 'Mitsubishi', 'JMA': 'Mitsubishi', 'JMF': 'Mitsubishi',
+      'JMP': 'Mitsubishi', 'JMR': 'Mitsubishi', 'ML3': 'Mitsubishi',
+      'MMA': 'Mitsubishi', 'MMC': 'Mitsubishi', 'MMD': 'Mitsubishi',
+      'MME': 'Mitsubishi', 'MMT': 'Mitsubishi', 'MK2': 'Mitsubishi',
+      'LL6': 'Mitsubishi', 'PM7': 'Mitsubishi', 'XMC': 'Mitsubishi',
+      'XMD': 'Mitsubishi', '6MM': 'Mitsubishi', 'RLA': 'Mitsubishi',
+      // Mazda
+      '4F2': 'Mazda', '4F4': 'Mazda', '7MM': 'Mazda', 'JM0': 'Mazda',
+      'JM2': 'Mazda', 'JM4': 'Mazda', 'JM6': 'Mazda', 'JM7': 'Mazda',
+      '3MD': 'Mazda', '3MJ': 'Mazda', 'PP1': 'Mazda',
+      // Subaru
+      '4S3': 'Subaru', '4S4': 'Subaru', 'JF3': 'Subaru', 'MMR': 'Subaru',
+      'PLP': 'Subaru',
+      // Suzuki
+      'JS4': 'Suzuki', 'MA3': 'Suzuki', 'MBH': 'Suzuki', 'MHY': 'Suzuki',
+      'MMS': 'Suzuki', 'TSM': 'Suzuki', '2S2': 'Suzuki', '2S3': 'Suzuki',
+      '5Z6': 'Suzuki',
+      // Isuzu
+      'JAA': 'Isuzu', 'JAB': 'Isuzu', 'JAC': 'Isuzu', 'JAL': 'Isuzu',
+      'MP1': 'Isuzu', 'M3G': 'Isuzu', 'ACV': 'Isuzu', '4S1': 'Isuzu',
+      '4S2': 'Isuzu',
+      // Dodge
+      '1B3': 'Dodge', '1B4': 'Dodge', '1B7': 'Dodge', '1D3': 'Dodge',
+      '1D4': 'Dodge', '1D7': 'Dodge', '1D8': 'Dodge', '2B3': 'Dodge',
+      '2D4': 'Dodge', '2D8': 'Dodge', '3B7': 'Dodge', '3D3': 'Dodge',
+      '3D4': 'Dodge', '3D6': 'Dodge',
+      // Chrysler
+      '1C8': 'Chrysler', '2C8': 'Chrysler', '3C8': 'Chrysler',
+      // Chrysler/Dodge/Jeep
+      '2C4': 'Chrysler/Dodge/Jeep',
+      // Chrysler/Dodge/Fiat
+      '3C3': 'Chrysler/Dodge/Fiat',
+      // Ram
+      '3C7': 'Ram',
+      // Jeep
+      '1J7': 'Jeep', '988': 'Jeep', 'MCA': 'Jeep', 'ZAC': 'Jeep', 'LWV': 'Jeep',
+      // Mercedes
+      '55S': 'Mercedes', 'ADB': 'Mercedes', 'LE4': 'Mercedes',
+      'MBR': 'Mercedes', 'VSA': 'Mercedes', 'W1T': 'Mercedes',
+      'W1W': 'Mercedes', 'W1X': 'Mercedes', 'W1Y': 'Mercedes',
+      'WD3': 'Mercedes', 'WD4': 'Mercedes', 'WMX': 'Mercedes',
+      'Z9M': 'Mercedes',
+      // SAIC MG
+      'MML': 'SAIC MG', 'MZ7': 'SAIC MG', 'SDP': 'SAIC MG',
+      // BYD
+      '99L': 'BYD',
+      // Tesla
+      '7SA': 'Tesla', '7G2': 'Tesla', 'LRW': 'Tesla', 'XP7': 'Tesla',
+      // Volvo
+      '7JD': 'Volvo', '7JR': 'Volvo', 'LVY': 'Volvo', 'LYV': 'Volvo',
+      'XLB': 'Volvo',
+      // Opel
+      'W0V': 'Opel', 'VSX': 'Opel', 'VXK': 'Opel',
+      // Renault
+      'VS5': 'Renault', 'X7L': 'Renault', 'MEE': 'Renault', 'NM1': 'Renault',
+      '93Y': 'Renault',
+      // Peugeot
+      'VR3': 'Peugeot', 'VS8': 'Peugeot',
+      // Citroën
+      'VR7': 'Citroën', 'VS7': 'Citroën',
+      // Fiat
+      'ZFB': 'Fiat', '9BD': 'Fiat', 'MAH': 'Fiat',
+      // Jaguar Land Rover
+      '99J': 'Jaguar Land Rover',
     };
 
     return map[wmi] ?? unknown;

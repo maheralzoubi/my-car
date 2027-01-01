@@ -169,7 +169,8 @@ class FakeElm327 {
   String? canFilter;
   String? canMask;
 
-  /// Every probe the adapter sent on each header ('3E00' to '7A0' …).
+  /// Every probe the adapter sent on each header ('3E00' to '7A0' …, or
+  /// GM's bare '3E' to '241' …).
   final List<String> probedHeaders = [];
 
   /// ISO-TP extended address put in front of every frame (ATCEA hh).
@@ -405,6 +406,13 @@ class FakeElm327 {
     }
 
     if (selectedProtocol == car.protocol) {
+      // The first request after ATSP goes where ATSH points, like any
+      // other: only a functional one is the protocol handshake.
+      if (_header != '7DF' && _header != '18DB33F1') {
+        activeProtocol = car.protocol;
+        _reply(prefix, car.latency(cmd), _busAnswer(cmd));
+        return;
+      }
       _reply(
         prefix,
         car.latency(cmd),
@@ -441,7 +449,7 @@ class FakeElm327 {
     final ext = extendedAddress;
     final key = ext == null ? header : '$header/$ext';
     final module = car.modules[key];
-    if (cmd == '3E00') probedHeaders.add(key);
+    if (cmd == '3E00' || cmd == '3E') probedHeaders.add(key);
     if (module == null || !_hears(module.responseId)) return 'NO DATA';
     if (module.needsLongTimeout && !timerHeldOpen) return 'NO DATA';
     final open = _openSessions.contains(key) ? module.inExtendedSession : null;

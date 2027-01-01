@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:mockito/mockito.dart';
 import 'package:mycar/core/services/dtc_repository.dart';
+import 'package:mycar/core/services/engine_checks.dart';
 import 'package:mycar/core/services/obd_adapter.dart';
 import 'package:mycar/core/services/obd_modules.dart';
 
@@ -140,8 +141,15 @@ class FakeOBDAdapter implements OBDAdapter {
   }
 
   @override
+  bool sharesStandardObd = true;
+
+  /// When true, [getDtcs] throws: no computer gave its faults.
+  bool dtcsUnreadable = false;
+
+  @override
   Future<List<String>> getDtcs() async {
     getDtcsCalled = true;
+    if (dtcsUnreadable) throw StateError('FakeOBDAdapter: faults unreadable');
     return List<String>.from(dtcsToReturn);
   }
 
@@ -189,6 +197,37 @@ class FakeOBDAdapter implements OBDAdapter {
 
   /// Returned by [readServiceData].
   Map<int, List<int>> serviceDataToReturn = const {};
+
+  /// Returned by [probeGmModules]; how many times it ran.
+  List<GmModuleProbe>? gmProbesToReturn = const [];
+  int gmProbeRuns = 0;
+
+  @override
+  Future<List<GmModuleProbe>?> probeGmModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    gmProbeRuns++;
+    onProgress?.call(1, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    return gmProbesToReturn;
+  }
+
+  /// Returned by [inspectModule], unless [reportsByModule] has the module;
+  /// every module inspected is recorded.
+  ModuleReport? reportToReturn;
+  Map<VehicleModule, ModuleReport> reportsByModule = const {};
+  final List<VehicleModule> inspected = [];
+
+  @override
+  Future<ModuleReport?> inspectModule(
+    VehicleProfile profile,
+    VehicleModule module,
+  ) async {
+    inspected.add(module);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    return reportsByModule[module] ?? reportToReturn;
+  }
 
   /// Returned by [discoverModules], after reporting progress in
   /// [discoveryTotal] steps (stopping early when asked to).
@@ -248,10 +287,51 @@ class FakeOBDAdapter implements OBDAdapter {
   }
 
   @override
-  Future<Map<String, String>> getFreezeFrame() async => {};
+  Future<Map<String, String>> getFreezeFrame() async =>
+      Map<String, String>.from(freezeFrameToReturn);
+
+  /// Readings [readBatteryVoltage] hands out in order; the last one
+  /// repeats. Empty: no voltage (null).
+  List<double> voltagesToReturn = [];
+  int voltageReads = 0;
 
   @override
-  Future<ReadinessResult> getReadinessMonitors() async =>
+  Future<double?> readBatteryVoltage() async {
+    if (voltagesToReturn.isEmpty) return null;
+    final i = voltageReads < voltagesToReturn.length
+        ? voltageReads
+        : voltagesToReturn.length - 1;
+    voltageReads++;
+    return voltagesToReturn[i];
+  }
+
+  /// What [getClearInfo] returns.
+  ClearInfo clearInfoToReturn = const ClearInfo();
+
+  @override
+  Future<ClearInfo> getClearInfo() async => clearInfoToReturn;
+
+  /// What [probeBmwModules] returns.
+  List<ModuleProbe>? bmwProbeToReturn;
+
+  @override
+  Future<List<ModuleProbe>?> probeBmwModules() async => bmwProbeToReturn;
+
+  /// What [getMisfireCounts] returns.
+  Map<int, MisfireCount> misfiresToReturn = const {};
+
+  @override
+  Future<Map<int, MisfireCount>> getMisfireCounts() async => misfiresToReturn;
+
+  /// What [getFreezeFrame] returns (adapter format: English keys, values
+  /// with units — "Coolant": "45°C").
+  Map<String, String> freezeFrameToReturn = {};
+
+  @override
+  Future<ReadinessResult> getReadinessMonitors() async => readinessToReturn;
+
+  /// What [getReadinessMonitors] returns.
+  ReadinessResult readinessToReturn =
       const ReadinessResult(milOn: false, dtcCount: 0, monitors: []);
 
   // ── Test helpers ──────────────────────────────────────────────────────────

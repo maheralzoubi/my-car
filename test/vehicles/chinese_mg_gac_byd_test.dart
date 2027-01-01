@@ -1338,6 +1338,14 @@ const _connectivityChannel =
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+/// After a silent standard handshake the car may be asked the two other
+/// ways it might talk (OBDonUDS PIDs, TesterPresent), and nothing else:
+/// both only read.
+void _expectOnlyReadProbes(Iterable<String> extra) => expect(
+  extra.where((c) => c.isNotEmpty && !c.startsWith('AT')).toSet(),
+  {'22F400', '3E00'},
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1527,12 +1535,14 @@ void main() {
             '${e.reason.name} "${e.message}" '
             'cmds ${rig.elm.commands.join(' ')}');
         expect(e.reason, OBDFailureReason.noStandardObdData);
-        expect(rig.elm.commands, [
+        const asked = [
           'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP6', '0100', 'ATSP0', '0100',
           'ATRV',
-        ]);
+        ];
+        expect(rig.elm.commands.take(asked.length), asked);
+        _expectOnlyReadProbes(rig.elm.commands.skip(asked.length));
         expect(dt, greaterThan(const Duration(seconds: 9)));
-        expect(dt, lessThan(const Duration(seconds: 11)));
+        expect(dt, lessThan(const Duration(seconds: 16)));
         expect(rig.adapter.connectionState, OBDConnectionState.failed);
         expect(rig.adapter.isConnected, isFalse);
       }, connect: false);
@@ -1796,7 +1806,7 @@ void main() {
       sim(_atto3Car(), (rig) {
         final (e, _) = _failedConnect(rig);
         expect(e.reason, OBDFailureReason.noStandardObdData);
-        expect(rig.elm.commands.last, 'ATRV');
+        expect(rig.elm.commands.where((c) => c == 'ATRV'), hasLength(1));
       }, connect: false);
     });
 
@@ -2063,7 +2073,10 @@ void main() {
           }
           expect(rig.adapter.connectionState, OBDConnectionState.failed);
           expect(rig.adapter.isConnected, isFalse);
-          expect(dt, lessThan(const Duration(seconds: 11)));
+          // Only a car that is demonstrably awake is worth the ~4 s of
+          // looking for another way to talk to it.
+          final awake = reason == OBDFailureReason.noStandardObdData;
+          expect(dt, lessThan(Duration(seconds: awake ? 16 : 11)));
         }, connect: false);
       });
     }

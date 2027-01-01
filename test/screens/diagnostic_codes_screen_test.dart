@@ -7,10 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mycar/core/constants/app_routes.dart';
 import 'package:mycar/core/localization/app_localizations.dart';
+import 'package:mycar/core/services/dtc_history_service.dart';
 import 'package:mycar/core/services/dtc_repository.dart';
+import 'package:mycar/core/services/engine_checks.dart';
 import 'package:mycar/core/services/obd_service.dart';
+import 'package:mycar/core/ui_kit/ui_kit.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/code_detail_screen.dart';
 import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/diagnostic_codes_screen.dart';
+import 'package:mycar/modules/home/presentation/pages/diagnosticCodesScreen/solution_screen.dart';
 
 import '../helpers/fake_obd_adapter.dart';
 import 'helpers/screen_harness.dart' as h;
@@ -30,6 +34,11 @@ Widget _wrap(Widget child, {Locale locale = const Locale('en')}) {
       home: child,
       routes: {
         AppRoutes.codeDetail: (ctx) => CodeDetailScreen(
+              code: (ModalRoute.of(ctx)!.settings.arguments
+                      as Map<String, dynamic>?) ??
+                  <String, dynamic>{},
+            ),
+        AppRoutes.solution: (ctx) => SolutionScreen(
               code: (ModalRoute.of(ctx)!.settings.arguments
                       as Map<String, dynamic>?) ??
                   <String, dynamic>{},
@@ -81,6 +90,7 @@ void main() {
     // The screen records each scan via DtcHistoryService (SharedPreferences);
     // without an in-memory store that platform call never completes in tests.
     SharedPreferences.setMockInitialValues({});
+    DtcHistoryService.instance.resetForTest();
     fake = FakeOBDAdapter();
     OBDService.setTestAdapter(fake);
   });
@@ -188,9 +198,10 @@ void main() {
       await tester.pumpWidget(_wrap(_screen()));
       await tester.pumpAndSettle();
 
-      // There should be at least one non-zero count in the summary.
-      // We look for "2" (P0420 + P0171 are both critical P0xxx).
-      expect(find.text('2'), findsWidgets);
+      // Three confirmed codes. None is critical: P0420 (catalyst) is safe
+      // to drive and P0171 (lean) / C1201 (chassis) are "drive carefully".
+      expect(find.text('3'), findsWidgets);
+      expect(find.text('0'), findsWidgets);
     });
 
     testWidgets('refresh button re-fetches DTCs', (tester) async {
@@ -283,6 +294,294 @@ void main() {
       expect(find.textContaining('Turn the engine off'), findsOneWidget);
       expect(find.textContaining('ignition ON'), findsOneWidget);
       expect(fake.clearDtcsCalled, isTrue);
+    });
+  });
+
+  // ── Came back after clearing ──────────────────────────────────────────────
+
+  group('a code that comes back after clearing', () {
+    setUp(() async {
+      fake.dtcsToReturn = ['P0420', 'P0171'];
+      await OBDService.instance.initialize(MockBluetoothDevice());
+    });
+
+    Future<void> clearThenRescan(WidgetTester tester, List<String> back) async {
+      await tester.tap(find.byIcon(Icons.clear_all));
+      await tester.pump();
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      expect(find.text('No codes found'), findsOneWidget);
+
+      fake.dtcsToReturn = back; // the fault sets itself again
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('is marked, and only that code', (tester) async {
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      // Nothing was cleared yet: no marker.
+      expect(find.text('Came back after clearing'), findsNothing);
+
+      await clearThenRescan(tester, ['P0420', 'P0300']);
+
+      expect(find.text('Came back after clearing'), findsOneWidget);
+      // It sits on the P0420 card, not on the new P0300.
+      final card = find.ancestor(
+        of: find.text('Came back after clearing'),
+        matching: find.byType(KitCard),
+      );
+      expect(
+        find.descendant(of: card, matching: find.text('P0420')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the details screen says so and leads with it',
+        (tester) async {
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      await clearThenRescan(tester, ['P0420']);
+
+      await tester.tap(find.text('P0420'));
+      await tester.pumpAndSettle();
+      expect(find.text('After clearing'), findsOneWidget);
+      expect(find.textContaining('Came back after it was cleared on'),
+          findsOneWidget);
+      expect(find.textContaining('it needs a repair'), findsOneWidget);
+    });
+
+    testWidgets('is remembered after the app restarts', (tester) async {
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      await clearThenRescan(tester, []);
+
+      DtcHistoryService.instance.resetForTest(); // app restart
+      fake.dtcsToReturn = ['P0171'];
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      expect(find.text('Came back after clearing'), findsOneWidget);
+    });
+
+    testWidgets('a failed clear marks nothing', (tester) async {
+      fake.clearShouldFail = true;
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.clear_all));
+      await tester.pump();
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+      expect(find.text('Came back after clearing'), findsNothing);
+      expect(DtcHistoryService.instance.clearedAt('P0420'), isNull);
+    });
+  });
+
+  // ── Ready for an emissions check? ─────────────────────────────────────────
+
+  group('inspection verdict', () {
+    ReadinessResult readiness(List<MonitorStatus> s, {bool mil = false}) =>
+        ReadinessResult(
+          milOn: mil,
+          dtcCount: mil ? 1 : 0,
+          monitors: [
+            for (final (i, name) in ['Catalyst', 'Evap System', 'O2 Sensor']
+                .indexed)
+              ReadinessMonitor(name: name, status: s[i]),
+          ],
+        );
+
+    Future<void> pumpWith(WidgetTester tester, ReadinessResult r) async {
+      fake.readinessToReturn = r;
+      await OBDService.instance.initialize(MockBluetoothDevice());
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+    }
+
+    const ready = MonitorStatus.ready, notReady = MonitorStatus.notReady;
+
+    testWidgets('all complete: ready', (tester) async {
+      await pumpWith(tester, readiness([ready, ready, ready]));
+      expect(find.text('Ready for an emissions check?'), findsOneWidget);
+      expect(find.text('Every self-test the car runs is complete.'),
+          findsOneWidget);
+    });
+
+    testWidgets('two incomplete: not ready, names them, says what to do',
+        (tester) async {
+      await pumpWith(tester, readiness([notReady, notReady, ready]));
+      expect(find.text('Not ready yet'), findsOneWidget);
+      expect(find.textContaining('2 self-tests are incomplete: Catalyst, '
+          'Evap'), findsOneWidget);
+      expect(find.textContaining('highway drive'), findsOneWidget);
+    });
+
+    testWidgets('lamp on: would fail', (tester) async {
+      await pumpWith(tester, readiness([ready, ready, ready], mil: true));
+      expect(find.text('Would fail'), findsOneWidget);
+    });
+
+    testWidgets('[ar] names the monitors in Arabic', (tester) async {
+      fake.readinessToReturn = readiness([notReady, notReady, ready]);
+      await OBDService.instance.initialize(MockBluetoothDevice());
+      await tester.pumpWidget(
+        _wrap(_screen(), locale: const Locale('ar')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('غير جاهزة بعد'), findsOneWidget);
+      expect(find.textContaining('Catalyst'), findsNothing);
+    });
+
+    testWidgets('the clear dialog warns the check will fail for days',
+        (tester) async {
+      fake.dtcsToReturn = ['P0420'];
+      await pumpWith(tester, readiness([ready, ready, ready]));
+      await tester.tap(find.byIcon(Icons.clear_all));
+      await tester.pump();
+      expect(find.textContaining('will not pass an emissions check'),
+          findsOneWidget);
+    });
+  });
+
+  // ── Codes cleared recently ────────────────────────────────────────────────
+
+  group('codes cleared recently', () {
+    const someReadiness = ReadinessResult(
+      milOn: false,
+      dtcCount: 0,
+      monitors: [
+        ReadinessMonitor(name: 'Catalyst', status: MonitorStatus.notReady),
+        ReadinessMonitor(name: 'Evap System', status: MonitorStatus.notReady),
+      ],
+    );
+
+    Future<void> pumpWith(WidgetTester tester, ClearInfo info) async {
+      fake
+        ..readinessToReturn = someReadiness
+        ..clearInfoToReturn = info;
+      await OBDService.instance.initialize(MockBluetoothDevice());
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a few km since clearing: warns a fault may be hidden',
+        (tester) async {
+      await pumpWith(tester, const ClearInfo(distanceKm: 12, warmUps: 3));
+      expect(find.byKey(const Key('cleared_recently')), findsOneWidget);
+      expect(find.text('Codes were cleared recently'), findsOneWidget);
+      expect(find.textContaining('12 km · 3 engine warm-ups'), findsOneWidget);
+      expect(find.textContaining('before a car is sold'), findsOneWidget);
+    });
+
+    testWidgets('long ago: a plain line, no warning', (tester) async {
+      await pumpWith(tester, const ClearInfo(distanceKm: 8400, warmUps: 255));
+      expect(find.byKey(const Key('cleared_recently')), findsNothing);
+      expect(find.text('Codes last cleared: 8400 km · 255 engine warm-ups ago'),
+          findsOneWidget);
+    });
+
+    testWidgets('km driven with the lamp on is shown', (tester) async {
+      await pumpWith(
+        tester,
+        const ClearInfo(distanceKm: 900, warmUps: 40, milDistanceKm: 37),
+      );
+      expect(find.text('Driven 37 km with the check-engine light on.'),
+          findsOneWidget);
+    });
+
+    testWidgets('a car without these PIDs shows nothing', (tester) async {
+      await pumpWith(tester, const ClearInfo());
+      expect(find.byKey(const Key('cleared_recently')), findsNothing);
+      expect(find.byKey(const Key('clear_info_line')), findsNothing);
+    });
+
+    testWidgets('[ar] in Arabic', (tester) async {
+      fake
+        ..readinessToReturn = someReadiness
+        ..clearInfoToReturn = const ClearInfo(distanceKm: 12, warmUps: 3);
+      await OBDService.instance.initialize(MockBluetoothDevice());
+      await tester.pumpWidget(_wrap(_screen(), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+      expect(find.text('تم مسح الأعطال مؤخراً'), findsOneWidget);
+      expect(find.textContaining('12 كم'), findsOneWidget);
+    });
+  });
+
+  // ── BMW advice reaches the solution screen ────────────────────────────────
+
+  group('maker-specific advice', () {
+    Future<void> openSolution(WidgetTester tester, String code) async {
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(code));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('View Solution'), 200);
+      await tester.tap(find.text('View Solution'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a BMW VIN brings the BMW causes', (tester) async {
+      fake
+        ..dtcsToReturn = ['P0171']
+        ..vinToReturn = 'WBA6A0C50ED000001';
+      await OBDService.instance.initialize(MockBluetoothDevice());
+      await openSolution(tester, 'P0171');
+      expect(find.text('Common on BMW cars'), findsOneWidget);
+      expect(find.textContaining('PCV'), findsWidgets);
+      expect(find.text('Other likely causes (any car)'), findsOneWidget);
+    });
+
+    testWidgets('no VIN and no chosen maker: general advice only',
+        (tester) async {
+      fake
+        ..dtcsToReturn = ['P0171']
+        ..vinToReturn = null;
+      await OBDService.instance.initialize(MockBluetoothDevice());
+      await openSolution(tester, 'P0171');
+      expect(find.text('Common on BMW cars'), findsNothing);
+      expect(find.text('Likely causes'), findsOneWidget);
+    });
+  });
+
+  // ── Freeze frame → details ────────────────────────────────────────────────
+
+  group('freeze frame', () {
+    setUp(() async {
+      fake.dtcsToReturn = ['P0171'];
+      fake.freezeFrameToReturn = {
+        'RPM': '780 rpm',
+        'Speed': '0 km/h',
+        'Coolant': '42°C',
+        'Engine Load': '25.1%',
+      };
+      await OBDService.instance.initialize(MockBluetoothDevice());
+    });
+
+    testWidgets('reaches the details screen with what it says',
+        (tester) async {
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('P0171'));
+      await tester.pumpAndSettle();
+      expect(find.text('When the fault happened'), findsOneWidget);
+      expect(find.textContaining('780'), findsOneWidget);
+      // Cold engine, standing still.
+      expect(find.textContaining('The engine was still cold'), findsOneWidget);
+      expect(find.text('The car was standing still with the engine idling.'),
+          findsOneWidget);
+      expect(find.textContaining('highway'), findsNothing);
+    });
+
+    testWidgets('no freeze frame, no section', (tester) async {
+      fake.freezeFrameToReturn = {};
+      await tester.pumpWidget(_wrap(_screen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('P0171'));
+      await tester.pumpAndSettle();
+      expect(find.text('When the fault happened'), findsNothing);
     });
   });
 
@@ -472,6 +771,19 @@ void main() {
       await OBDService.instance.initialize(MockBluetoothDevice());
     }
 
+    /// The readiness card (with its inspection verdict) is taller than a
+    /// small phone's first screen: bring the filter row into view.
+    Future<void> showFilters(WidgetTester tester) async {
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('dtc_filter_row')),
+        200,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
     for (final locale in [h.en, h.ar]) {
       final lang = locale.languageCode;
 
@@ -501,6 +813,7 @@ void main() {
         );
 
         // Filter chips keep a 44px touch target.
+        await showFilters(tester);
         final chip = find.ancestor(
           of: find.text(h.tr('all', locale)),
           matching: find.byType(InkWell),
@@ -532,6 +845,7 @@ void main() {
           size: h.smallPhone,
         );
         await tester.pumpAndSettle();
+        await showFilters(tester);
 
         await tester.tap(find.text(h.tr('network', locale)).first);
         await tester.pumpAndSettle();
@@ -615,6 +929,7 @@ void main() {
           size: h.smallPhone,
         );
         await tester.pumpAndSettle();
+        await showFilters(tester);
 
         final row = find.byKey(const Key('dtc_filter_row'));
         final screen = tester.getRect(find.byType(DiagnosticCodesScreen));

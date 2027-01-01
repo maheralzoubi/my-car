@@ -399,6 +399,17 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   /// source for these makers, so the result is meant to be sent to us.
   Future<void> _discoverModules() async {
     if (_discovering) return;
+    // A BMW's module addresses are known: a 15-address check answers in
+    // seconds what the 3-minute sweep cannot (BMW addresses its modules
+    // through the gateway, which the sweep does not do).
+    final obd = OBDService.instance;
+    await obd.loadChosenProfile();
+    final vin = obd.lastVin ?? await obd.getVin();
+    if (!mounted) return;
+    if (obd.profileFor(vin)?.id == 'bmw') return _probeBmwModules();
+    // GM's modules sit at 0x241–0x25F, below the range the sweep covers
+    // (and which it must not touch on other makers): their own probe.
+    if (VehicleProfile.isGmVin(vin)) return _probeGmModules();
     final go = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -499,6 +510,223 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                     fontFamily: 'monospace',
                     color: AppColors.accentCyan,
                   ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.tr('discover_copied'))),
+                );
+              },
+              child: Text(dialogContext.tr('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(dialogContext.tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Asks a GM car's diagnostic nodes what they are and what faults they
+  /// hold, raw, with a Copy button: GM publishes none of it, so the car's
+  /// answers are what the GM support will be built from.
+  Future<void> _probeGmModules() async {
+    setState(() => _discovering = true);
+    final progress = ValueNotifier<(int, int)>((0, 31));
+    var stop = false;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: KitColors.card,
+          title: Text(
+            dialogContext.tr('gm_probe_running'),
+            style: AppTextStyles.title,
+          ),
+          content: ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (_, p, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: p.$1 / p.$2),
+                SizedBox(height: 8.h),
+                Text('${p.$1} / ${p.$2}', style: AppTextStyles.caption),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => stop = true,
+              child: Text(dialogContext.tr('discover_stop')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final found = await OBDService.instance.probeGmModules(
+      onProgress: (done, total) => progress.value = (done, total),
+      shouldStop: () => stop,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(); // the progress dialog
+    progress.dispose();
+    setState(() => _discovering = false);
+
+    final text = (found ?? const <GmModuleProbe>[])
+        .map((m) => m.summary)
+        .join('\n\n');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('gm_probe_title'),
+          style: AppTextStyles.title,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  found == null
+                      ? 'bmw_probe_unsupported'
+                      : found.isEmpty
+                      ? 'gm_probe_none'
+                      : 'gm_probe_hint',
+                ),
+                style: AppTextStyles.caption,
+              ),
+              if (text.isNotEmpty) ...[
+                SizedBox(height: 12.h),
+                SelectableText(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  style: AppTextStyles.caption.copyWith(
+                    fontFamily: 'monospace',
+                    color: AppColors.accentCyan,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.tr('discover_copied'))),
+                );
+              },
+              child: Text(dialogContext.tr('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(dialogContext.tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Which of a BMW's known modules answer, with a Copy button.
+  Future<void> _probeBmwModules() async {
+    setState(() => _discovering = true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: KitColors.card,
+          title: Text(
+            dialogContext.tr('bmw_probe_running'),
+            style: AppTextStyles.title,
+          ),
+          content: const LinearProgressIndicator(),
+        ),
+      ),
+    );
+    final found = await OBDService.instance.probeBmwModules();
+    if (!mounted) return;
+    Navigator.of(context).pop(); // the progress dialog
+    setState(() => _discovering = false);
+
+    final text = [
+      for (final m in found ?? const <ModuleProbe>[])
+        '${m.addressHex} ${m.name}: ${m.present ? 'answers' : 'no answer'}',
+    ].join('\n');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KitColors.card,
+        title: Text(
+          dialogContext.tr('bmw_probe_title'),
+          style: AppTextStyles.title,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  found == null ? 'bmw_probe_unsupported' : 'bmw_probe_hint',
+                ),
+                style: AppTextStyles.caption,
+              ),
+              for (final m in found ?? const <ModuleProbe>[]) ...[
+                SizedBox(height: 8.h),
+                Row(
+                  children: [
+                    Icon(
+                      m.present
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.remove_circle_outline_rounded,
+                      size: 18.r,
+                      color: m.present
+                          ? KitTone.ok.color
+                          : AppColors.textSecondary,
+                    ),
+                    SizedBox(width: 8.w),
+                    Expanded(
+                      child: Text(
+                        '${m.name} — ${dialogContext.tr('bmw_mod_${m.addressHex}')}',
+                        style: AppTextStyles.caption.copyWith(
+                          color: AppColors.textLight,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      dialogContext.tr(
+                        m.present ? 'bmw_probe_present' : 'bmw_probe_absent',
+                      ),
+                      style: AppTextStyles.caption.copyWith(
+                        color: m.present
+                            ? KitTone.ok.color
+                            : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ],

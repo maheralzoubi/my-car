@@ -213,7 +213,7 @@ void main() {
         expect(e.adapterVersion, 'ELM327 v1.5');
         expect(e.suggestsCloneAdapter, isFalse); // not an adapter problem
         expect(dev.infoSent, ['ATI']);
-        expect(rig.elm.commands.last, 'ATRV');
+        expect(rig.elm.commands.where((c) => c == 'ATRV'), hasLength(1));
         expect(log.dump(), contains('noStandardObdData'));
       }, info: {'ATI': 'ELM327 v1.5'}, identifyOnFailure: true);
     });

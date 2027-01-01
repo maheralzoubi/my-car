@@ -5,12 +5,17 @@ import 'package:share_plus/share_plus.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
+import '../../../../../core/services/ai_mechanic_service.dart';
 import '../../../../../core/services/dtc_history_service.dart';
 import '../../../../../core/services/dtc_repository.dart';
+import '../../../../../core/services/engine_checks.dart';
+import '../../../../../core/services/inspection_readiness.dart';
 import '../../../../../core/services/maintenance_service.dart';
 import '../../../../../core/services/obd_service.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
+import 'freeze_frame_info.dart';
+import 'open_code_detail.dart';
 
 // ── Bidi helper ───────────────────────────────────────────────────────────────
 
@@ -37,6 +42,8 @@ class _DtcItem {
   final String severity;
   final bool isPending; // true = mode 07 code, not yet confirmed by ECU
   final Map<String, String> freezeFrame; // sensor snapshot when fault occurred
+  /// When this code was last cleared; non-null means it came back since.
+  final DateTime? clearedAt;
 
   const _DtcItem({
     required this.code,
@@ -45,7 +52,18 @@ class _DtcItem {
     required this.severity,
     this.isPending = false,
     this.freezeFrame = const {},
+    this.clearedAt,
   });
+
+  _DtcItem withFreezeFrame(Map<String, String> frame) => _DtcItem(
+    code: code,
+    description: description,
+    system: system,
+    severity: severity,
+    isPending: isPending,
+    freezeFrame: frame,
+    clearedAt: clearedAt,
+  );
 }
 
 // ── Screen ────────────────────────────────────────────────────────────────────
@@ -70,6 +88,14 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
   String _selectedFilter = 'All';
   ReadinessResult? _readiness;
 
+  /// How long ago the codes were cleared (PIDs 0130/0131/014E/0121).
+  ClearInfo? _clearInfo;
+
+  /// This car's maker profile id ('bmw'…), for maker-specific advice:
+  /// from the VIN, else the maker the driver chose. Null when unknown.
+  String? _makerId;
+  bool _makerResolved = false;
+
   static const _filters = ['All', 'Engine', 'Chassis', 'Body', 'Network'];
 
   @override
@@ -84,6 +110,9 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     final monitors = await OBDService.instance.getReadinessMonitors();
     if (!mounted) return;
     setState(() => _readiness = monitors);
+    final cleared = await OBDService.instance.getClearInfo();
+    if (!mounted) return;
+    setState(() => _clearInfo = cleared);
   }
 
   // ── Export report ─────────────────────────────────────────────────────────
@@ -231,37 +260,9 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     return key == null ? name : context.tr(key);
   }
 
-  /// Localized freeze-frame label (the adapter reports English keys).
-  String _freezeFrameLabel(String name) {
-    const keys = {
-      'RPM': 'report_sensor_rpm',
-      'Speed': 'report_sensor_speed',
-      'Coolant': 'report_sensor_coolant',
-      'Engine Load': 'report_sensor_load',
-      'Air Temp': 'report_sensor_iat',
-      'Throttle': 'report_sensor_throttle',
-      'Fuel Trim': 'ff_fuel_trim',
-      'MAP': 'ff_map',
-    };
-    final key = keys[name];
-    return key == null ? name : context.tr(key);
-  }
+  String _freezeFrameLabel(String name) => freezeFrameLabel(name, context.tr);
 
-  /// Localizes the unit suffix of a freeze-frame value ("850 rpm" …).
-  String _freezeFrameValue(String value) {
-    const units = {
-      ' rpm': 'report_unit_rpm',
-      ' km/h': 'unit_kmh',
-      ' kPa': 'unit_kpa',
-    };
-    for (final e in units.entries) {
-      if (value.endsWith(e.key)) {
-        return '${value.substring(0, value.length - e.key.length)} '
-            '${context.tr(e.value)}';
-      }
-    }
-    return value;
-  }
+  String _freezeFrameValue(String value) => freezeFrameValue(value, context.tr);
 
   // ── Data loading ──────────────────────────────────────────────────────────
 
@@ -281,6 +282,10 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
 
     try {
       final codes = await OBDService.instance.getDtcs();
+      // Nothing answered: that is not a car without faults.
+      if (OBDService.instance.dtcsUnread) throw StateError('faults unread');
+      final history = DtcHistoryService.instance;
+      await history.ensureLoaded();
       if (!mounted) return;
 
       final isArabic = Localizations.localeOf(context).languageCode == 'ar';
@@ -302,16 +307,19 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
             system: _systemFromCode(code),
             severity: _severityFromCode(code),
             isPending: isPending,
+            clearedAt: history.clearedAt(code),
           );
         }),
       );
 
       if (!mounted) return;
       setState(() => _dtcItems = items);
+      await _resolveMaker();
+      _publishScan();
 
       // Record this scan in history and keep maintenance mileage in sync.
       final mileage = MaintenanceService.instance.currentMileageKm;
-      await DtcHistoryService.instance.record(codes: codes, mileageKm: mileage);
+      await history.record(codes: codes, mileageKm: mileage);
 
       // Fetch freeze frame after the list is shown so it doesn't block rendering.
       // Mode 02 stores ONE snapshot shared by all confirmed codes.
@@ -320,20 +328,10 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
         if (!mounted || ff.isEmpty) return;
         setState(() {
           _dtcItems = _dtcItems
-              .map(
-                (item) => item.isPending
-                    ? item
-                    : _DtcItem(
-                        code: item.code,
-                        description: item.description,
-                        system: item.system,
-                        severity: item.severity,
-                        isPending: item.isPending,
-                        freezeFrame: ff,
-                      ),
-              )
+              .map((item) => item.isPending ? item : item.withFreezeFrame(ff))
               .toList();
         });
+        _publishScan();
       }
     } catch (e) {
       if (!mounted) return;
@@ -343,9 +341,26 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     }
   }
 
+  /// Once per screen: the VIN the dashboard already read, else one read
+  /// now, else the driver's own choice of maker.
+  Future<void> _resolveMaker() async {
+    if (_makerResolved) return;
+    _makerResolved = true;
+    final obd = OBDService.instance;
+    await obd.loadChosenProfile();
+    final vin = obd.lastVin ?? await obd.getVin();
+    if (!mounted) return;
+    setState(() => _makerId = obd.profileFor(vin)?.id);
+  }
+
   Future<void> _clearCodes() async {
     setState(() => _clearing = true);
+    final cleared = [for (final i in _dtcItems) i.code];
     final ok = await OBDService.instance.clearDtcs();
+    if (ok) {
+      // Remembered so a later scan can say which faults came back.
+      await DtcHistoryService.instance.recordCleared(cleared);
+    }
     if (!mounted) return;
     if (ok) {
       // Re-scan immediately to confirm all codes were erased.
@@ -406,15 +421,7 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     }
   }
 
-  String _severityFromCode(String code) {
-    if (code.length < 2) return 'warning';
-    // P0xxx/C0xxx/B0xxx/U0xxx = SAE standard = treat as critical
-    // P1xxx/C1xxx etc = manufacturer specific = info
-    final digit = code.length > 1 ? code[1] : '0';
-    if (digit == '0') return 'critical';
-    if (digit == '1') return 'info';
-    return 'warning';
-  }
+  String _severityFromCode(String code) => dtcSeverityFor(code);
 
   /// Localized label for an internal system / filter id ('All', 'Engine', …).
   String _systemLabel(String system) {
@@ -673,6 +680,26 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
     );
   }
 
+  /// Hands this scan to the AI mechanic bubble, so it can talk about
+  /// these codes from any screen. Every code goes, filtered out or not:
+  /// they are often one fault seen from several sides.
+  void _publishScan() {
+    AiScanStore.latest.value = AiScan(
+      vehicle: AiVehicle.of(OBDService.instance.lastVin),
+      codes: [
+        for (final item in _dtcItems)
+          AiCode(
+            item.code,
+            description: item.description,
+            pending: item.isPending,
+            freezeFrame: item.freezeFrame,
+            clearedAt: item.clearedAt,
+            advice: offlineAdviceFor(item.code, maker: _makerId),
+          ),
+      ],
+    );
+  }
+
   Widget _buildSummary() {
     final confirmed = _dtcItems.where((d) => !d.isPending).length;
     final pending = _dtcItems.where((d) => d.isPending).length;
@@ -720,6 +747,8 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
               ),
             ],
           ),
+          ..._inspectionVerdict(readiness),
+          ..._clearedRecently(),
           SizedBox(height: 12.h),
           Wrap(
             spacing: 8.w,
@@ -765,6 +794,177 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
         ],
       ),
     );
+  }
+
+  /// When the codes were last cleared, and a warning when that was only a
+  /// short drive ago (a fault may be hidden — common before a sale).
+  List<Widget> _clearedRecently() {
+    final info = _clearInfo;
+    if (info == null || info.isEmpty) return const [];
+    final since = [
+      if (info.distanceKm != null)
+        context.tr('clr_since_km').replaceAll('{n}', '${info.distanceKm}'),
+      if (info.warmUps != null)
+        context.tr('clr_since_warmups').replaceAll('{n}', '${info.warmUps}'),
+    ].join(' · ');
+    final milKm = info.milDistanceKm ?? 0;
+    final lines = <Widget>[
+      if (!info.recentlyCleared && since.isNotEmpty)
+        Text(
+          context.tr('clr_last').replaceAll('{since}', since),
+          key: const Key('clear_info_line'),
+          style: AppTextStyles.caption.copyWith(fontSize: 12.sp),
+        ),
+      if (milKm > 0)
+        Text(
+          context.tr('clr_mil_km').replaceAll('{n}', '$milKm'),
+          style: AppTextStyles.caption.copyWith(
+            fontSize: 12.sp,
+            color: KitTone.warn.color,
+          ),
+        ),
+    ];
+    return [
+      if (info.recentlyCleared) ...[
+        SizedBox(height: 10.h),
+        MergeSemantics(
+          child: Container(
+            key: const Key('cleared_recently'),
+            width: double.infinity,
+            padding: EdgeInsets.all(12.r),
+            decoration: BoxDecoration(
+              color: KitTone.warn.soft,
+              borderRadius: BorderRadius.circular(12.r),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.history_toggle_off_rounded,
+                  size: 20.r,
+                  color: KitTone.warn.color,
+                ),
+                SizedBox(width: 10.w),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr('clr_recent_title'),
+                        style: AppTextStyles.label.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: KitTone.warn.color,
+                        ),
+                      ),
+                      SizedBox(height: 4.h),
+                      Text(
+                        context.tr('clr_recent_body').replaceAll('{since}', since),
+                        style: AppTextStyles.caption.copyWith(
+                          fontSize: 12.sp,
+                          height: 1.5,
+                          color: AppColors.textLight,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+      for (final l in lines) ...[SizedBox(height: 8.h), l],
+    ];
+  }
+
+  /// "Would it pass an emissions check?" — the answer, why, and what to
+  /// do; nothing when the car reported no monitors to judge by.
+  List<Widget> _inspectionVerdict(ReadinessResult readiness) {
+    final r = InspectionReadiness.of(readiness);
+    final isArabic = Localizations.localeOf(context).languageCode == 'ar';
+    final names = r.incomplete.map(_monitorLabel).join(isArabic ? '، ' : ', ');
+    final (KitTone tone, IconData icon, String title, String sub) =
+        switch (r.verdict) {
+      InspectionVerdict.unknown => (KitTone.neutral, Icons.help, '', ''),
+      InspectionVerdict.milOn => (
+          KitTone.crit,
+          Icons.cancel_outlined,
+          context.tr('insp_mil'),
+          context.tr('insp_mil_sub'),
+        ),
+      InspectionVerdict.notReady => (
+          KitTone.warn,
+          Icons.hourglass_bottom_rounded,
+          context.tr('insp_not_ready'),
+          context
+              .tr('insp_not_ready_sub')
+              .replaceAll('{n}', '${r.incomplete.length}')
+              .replaceAll('{names}', names),
+        ),
+      InspectionVerdict.ready => (
+          KitTone.ok,
+          Icons.verified_outlined,
+          context.tr('insp_ready'),
+          r.incomplete.isEmpty
+              ? context.tr('insp_ready_sub_all')
+              : context.tr('insp_ready_sub_one').replaceAll('{name}', names),
+        ),
+    };
+    if (r.verdict == InspectionVerdict.unknown) return const [];
+    return [
+      SizedBox(height: 12.h),
+      MergeSemantics(
+        child: Container(
+          key: const Key('inspection_verdict'),
+          width: double.infinity,
+          padding: EdgeInsets.all(12.r),
+          decoration: BoxDecoration(
+            color: tone.soft,
+            borderRadius: BorderRadius.circular(12.r),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 20.r, color: tone.color),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    KitCaption(context.tr('insp_title')),
+                    SizedBox(height: 2.h),
+                    Text(
+                      title,
+                      style: AppTextStyles.label.copyWith(
+                        fontSize: 15.sp,
+                        fontWeight: FontWeight.w700,
+                        color: tone.color,
+                      ),
+                    ),
+                    SizedBox(height: 4.h),
+                    Text(
+                      sub,
+                      style: AppTextStyles.caption.copyWith(
+                        fontSize: 12.sp,
+                        height: 1.5,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                    SizedBox(height: 4.h),
+                    Text(
+                      context.tr('insp_caveat'),
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
   }
 
   Widget _monitorTile(ReadinessMonitor m) {
@@ -867,6 +1067,10 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
         'description': item.description,
         'description_ar': item.description,
         'pending': item.isPending,
+        if (_makerId != null) 'maker': _makerId,
+        if (item.clearedAt != null)
+          'cleared_at': item.clearedAt!.toIso8601String(),
+        if (item.freezeFrame.isNotEmpty) 'freeze_frame': item.freezeFrame,
       },
     );
   }
@@ -925,6 +1129,14 @@ class _DiagnosticCodesScreenState extends State<DiagnosticCodesScreen> {
                 color: AppColors.textSecondary,
               ),
             ),
+            if (item.clearedAt != null) ...[
+              SizedBox(height: 10.h),
+              KitChip(
+                context.tr('dtc_returned_chip'),
+                tone: KitTone.crit,
+                icon: Icons.replay_rounded,
+              ),
+            ],
             if (item.freezeFrame.isNotEmpty) ...[
               SizedBox(height: 10.h),
               _freezeFrame(item.freezeFrame),

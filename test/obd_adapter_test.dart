@@ -201,8 +201,15 @@ void main() {
         expect(e.message, isNot(contains('ignition')));
         expect(e.suggestsCloneAdapter, isFalse);
         // Two NO DATA replies are enough: no voltage probe needed.
-        expect(rig.elm.commands,
-            [..._handshake, 'ATSP6', '0100', 'ATSP0', '0100']);
+        const search = [..._handshake, 'ATSP6', '0100', 'ATSP0', '0100'];
+        expect(rig.elm.commands.take(search.length), search);
+        expect(rig.elm.commands, isNot(contains('ATRV')));
+        // Then the car is asked the two other ways it may talk, and with
+        // nothing but reads: OBDonUDS PIDs and TesterPresent.
+        final asked = rig.elm.commands
+            .skip(search.length)
+            .where((c) => c.isNotEmpty && !c.startsWith('AT'));
+        expect(asked.toSet(), {'22F400', '3E00'});
         expect(rig.device.disconnectCalls, 1);
         expect(rig.adapter.connectionState, OBDConnectionState.failed);
       }, connect: false);
@@ -219,7 +226,7 @@ void main() {
       );
       sim(ev, (rig) {
         expect(failedConnect(rig).reason, OBDFailureReason.noStandardObdData);
-        expect(rig.elm.commands.last, 'ATRV');
+        expect(rig.elm.commands.where((c) => c == 'ATRV'), hasLength(1));
       }, connect: false);
     });
 

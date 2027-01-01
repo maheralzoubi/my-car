@@ -124,6 +124,25 @@ class DtcRepository {
         : 'On some brands (often Ford/GM) this code means: $text';
   }
 
+  /// The bundled text for an SAE-defined [code], without going online; null
+  /// for maker codes (their meaning differs per brand), malformed codes and
+  /// codes the database does not have.
+  Future<String?> bundledDescription(
+    String code, {
+    String languageCode = 'en',
+  }) async {
+    final normalized = code.trim().toUpperCase();
+    if (!_dtcPattern.hasMatch(normalized) ||
+        _isManufacturerSpecific(normalized)) {
+      return null;
+    }
+    final codes = languageCode == 'ar'
+        ? await _loadArabicCodes()
+        : await _loadLocalCodes();
+    final text = codes[normalized];
+    return text == null || text.isEmpty ? null : text;
+  }
+
   // ── English description ───────────────────────────────────────────────────
 
   // SAE J2012 code shape: system letter, 0–3, three hex digits.

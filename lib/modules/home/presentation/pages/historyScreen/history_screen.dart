@@ -4,8 +4,10 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/services/dtc_history_service.dart';
+import '../../../../../core/services/dtc_repository.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
+import '../diagnosticCodesScreen/open_code_detail.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -290,24 +292,66 @@ class _HistoryScreenState extends State<HistoryScreen> {
               SizedBox(height: 10.h),
               Wrap(
                 spacing: 6.w, runSpacing: 6.h,
-                children: displayCodes.map((c) => Container(
-                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
-                  decoration: BoxDecoration(
-                    color: KitColors.raised,
-                    borderRadius: BorderRadius.circular(8.r),
-                  ),
-                  child: Text(c,
-                      textDirection: TextDirection.ltr,
-                      style: AppTextStyles.label.copyWith(
-                          fontSize: 12.sp, fontWeight: FontWeight.w700,
-                          color: AppColors.accentCyan)),
-                )).toList(),
+                children: displayCodes.map(_codeChip).toList(),
               ),
             ],
           ],
         ),
       ),
     );
+  }
+
+  /// One stored code. A well-formed trouble code opens its illustrated
+  /// explanation.
+  Widget _codeChip(String c) {
+    final label = Text(c,
+        textDirection: TextDirection.ltr,
+        style: AppTextStyles.label.copyWith(
+            fontSize: 12.sp, fontWeight: FontWeight.w700,
+            color: AppColors.accentCyan));
+    final padding = EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h);
+    final radius = BorderRadius.circular(8.r);
+    if (!hasCodeDetail(c)) {
+      return Container(
+        padding: padding,
+        decoration: BoxDecoration(color: KitColors.raised, borderRadius: radius),
+        child: label,
+      );
+    }
+    return Material(
+      color: KitColors.raised,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key('history_code_$c'),
+        onTap: () => _openCode(c),
+        child: Padding(
+          padding: padding,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              label,
+              SizedBox(width: 4.w),
+              Icon(Icons.chevron_right_rounded,
+                  size: 14.r, color: AppColors.accentCyan),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCode(String code) async {
+    final lang = Localizations.localeOf(context).languageCode;
+    String? description;
+    try {
+      description =
+          await DtcRepository().getDtcDescription(code, languageCode: lang);
+    } catch (_) {
+      // No description: the details screen still explains the code.
+    }
+    if (!mounted) return;
+    await openCodeDetail(context, code: code, description: description);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

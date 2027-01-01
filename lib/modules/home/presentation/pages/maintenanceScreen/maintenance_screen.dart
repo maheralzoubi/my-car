@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../../core/constants/app_colors.dart';
+import '../../../../../core/constants/app_routes.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/services/maintenance_service.dart';
 import '../../../../../core/services/obd_service.dart';
@@ -129,6 +130,18 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
                 )
               else ...[
                 _buildMileageCard(),
+                // Works on any car the adapter is plugged into.
+                if (OBDService.instance.isInitialized)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16.w, 10.h, 16.w, 0),
+                    child: KitButton(
+                      label: context.tr('batt_open'),
+                      icon: Icons.battery_std_rounded,
+                      variant: KitButtonVariant.ghost,
+                      onPressed: () =>
+                          Navigator.pushNamed(context, AppRoutes.batteryTest),
+                    ),
+                  ),
                 // Only where the maker has a routine for it and the car is
                 // on the other end: a button that cannot work is worse
                 // than no button on a service screen.

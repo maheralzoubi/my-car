@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'engine_checks.dart';
 import 'obd_adapter.dart';
 import 'obd_log.dart';
 import 'obd_modules.dart';
@@ -125,6 +126,10 @@ class OBDService {
   Future<bool> initialize(BluetoothDevice device) async {
     _initialized = false;
     _lastDevice = device;
+    _lastVin = null; // possibly another car
+    _dtcsUnread = false;
+    _learned = null;
+    _learnedKey = null;
     _lastError = null;
     _adapterInfo = null;
     _currentData = const OBDLiveData();
@@ -219,11 +224,26 @@ class OBDService {
 
   /// Returns stored DTC codes (e.g. `["P0420", "P0171"]`).
   ///
-  /// Returns `[]` when not connected or on error.
+  /// Returns `[]` when not connected or on error; after an error
+  /// [dtcsUnread] is true.
   Future<List<String>> getDtcs() async {
     if (!_initialized) return [];
-    return _withPollingPaused(_adapter.getDtcs, <String>[]);
+    final codes = await _withPollingPaused<List<String>?>(
+      _adapter.getDtcs,
+      null,
+    );
+    _dtcsUnread = codes == null;
+    return codes ?? <String>[];
   }
+
+  bool _dtcsUnread = false;
+
+  /// The last [getDtcs] could not read the car's faults at all, so its
+  /// empty list says nothing about the car: never show it as "no faults".
+  bool get dtcsUnread => _initialized && _dtcsUnread;
+
+  /// See [OBDAdapter.sharesStandardObd]. True while not connected.
+  bool get sharesStandardObd => !_initialized || _adapter.sharesStandardObd;
 
   /// Clears stored DTCs and resets the MIL. Returns `false` on error.
   Future<bool> clearDtcs() async {
@@ -247,8 +267,98 @@ class OBDService {
   /// Vehicle Identification Number (mode 09 PID 02).
   Future<String?> getVin() async {
     if (!_initialized) return null;
-    return _withPollingPaused<String?>(_adapter.getVin, null);
+    final vin = await _withPollingPaused<String?>(_adapter.getVin, null);
+    if (vin != null) {
+      _lastVin = vin;
+      await _loadLearned(vin);
+    }
+    return vin;
   }
+
+  String? _lastVin;
+
+  /// One battery-voltage reading (see [OBDAdapter.readBatteryVoltage]).
+  Future<double?> readBatteryVoltage() async {
+    if (!_initialized) return null;
+    return _withPollingPaused<double?>(_adapter.readBatteryVoltage, null);
+  }
+
+  /// How long ago the codes were cleared (see [ClearInfo]).
+  Future<ClearInfo> getClearInfo() async {
+    if (!_initialized) return const ClearInfo();
+    return _withPollingPaused(_adapter.getClearInfo, const ClearInfo());
+  }
+
+  /// Which BMW modules this car has ([OBDAdapter.probeBmwModules]); null
+  /// when the adapter cannot address single modules.
+  Future<List<ModuleProbe>?> probeBmwModules() async {
+    if (!_initialized) return null;
+    final found = await _withPollingPaused<List<ModuleProbe>?>(
+      _adapter.probeBmwModules,
+      null,
+    );
+    OBDLog.instance.pin('BMW modules', [
+      if (found == null) 'the adapter cannot address single modules',
+      for (final m in found ?? const <ModuleProbe>[])
+        '${m.addressHex} ${m.name}: ${m.present ? 'answers' : 'no answer'}',
+    ]);
+    return found;
+  }
+
+  /// What GM's diagnostic nodes answer ([OBDAdapter.probeGmModules]),
+  /// pinned raw in the log; null when the adapter cannot address modules.
+  Future<List<GmModuleProbe>?> probeGmModules({
+    void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
+  }) async {
+    if (!_initialized) return null;
+    final found = await _withPollingPaused<List<GmModuleProbe>?>(
+      () => _adapter.probeGmModules(
+        onProgress: onProgress,
+        shouldStop: shouldStop,
+      ),
+      null,
+    );
+    OBDLog.instance.pin('GM modules', [
+      if (found == null) 'the adapter cannot address single modules',
+      if (found != null && found.isEmpty) 'no node answered 3E at 0x241–0x25F',
+      for (final m in found ?? const <GmModuleProbe>[]) m.summary,
+    ]);
+    return found;
+  }
+
+  /// Per-cylinder misfire counters (service 06); empty when unsupported.
+  Future<Map<int, MisfireCount>> getMisfireCounts() async {
+    if (!_initialized) return const {};
+    return _withPollingPaused(
+      _adapter.getMisfireCounts,
+      const <int, MisfireCount>{},
+    );
+  }
+
+  /// [count] battery readings, one every [interval], with live polling
+  /// held off throughout — for catching the dip while the engine cranks,
+  /// or averaging a steady value. Stops early if the link drops (a weak
+  /// battery can brown out the adapter while cranking).
+  Future<List<double>> sampleBatteryVoltage({
+    required int count,
+    Duration interval = const Duration(milliseconds: 100),
+  }) async {
+    if (!_initialized) return const [];
+    return _withPollingPaused<List<double>>(() async {
+      final out = <double>[];
+      for (var i = 0; i < count && _initialized; i++) {
+        final v = await _adapter.readBatteryVoltage();
+        if (v != null) out.add(v);
+        await Future<void>.delayed(interval);
+      }
+      return out;
+    }, const <double>[]);
+  }
+
+  /// The VIN [getVin] last read on this connection, without asking the car
+  /// again; null before that or when the car gives none.
+  String? get lastVin => _lastVin;
 
   // ── Which maker ─────────────────────────────────────────────────────────
 
@@ -262,9 +372,49 @@ class OBDService {
   VehicleProfile? get chosenProfile => _chosenProfile;
 
   /// The maker profile for this car: from its [vin] when it decodes to
-  /// one, else the one the driver chose. A VIN always wins.
+  /// one, else what a discovery sweep found on this model, else the one
+  /// the driver chose. A VIN always wins.
   VehicleProfile? profileFor(String? vin) =>
-      VehicleProfile.forVin(vin) ?? _chosenProfile;
+      VehicleProfile.forVin(vin) ??
+      (_learnedKey == _modelKey(vin) ? _learned : null) ??
+      _chosenProfile;
+
+  // What [discoverModules] found on a car whose maker has no profile,
+  // kept per model so the sweep is needed once.
+  VehicleProfile? _learned;
+  String? _learnedKey;
+
+  /// Maker and model part of the VIN (its first 8 characters): cars that
+  /// share it share their module addresses, and it names no single car.
+  static String? _modelKey(String? vin) => vin == null || vin.length != 17
+      ? null
+      : 'obd_learned_${vin.substring(0, 8)}';
+
+  Future<void> _loadLearned(String vin) async {
+    final key = _modelKey(vin);
+    if (key == null || key == _learnedKey) return;
+    if (VehicleProfile.forVin(vin) != null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = VehicleProfile.decodeLearned(prefs.getString(key));
+      if (saved == null) return;
+      _learned = saved;
+      _learnedKey = key;
+    } catch (_) {} // no storage: the car can be swept again
+  }
+
+  Future<void> _learnFrom(List<DiscoveredModule> found) async {
+    final profile = VehicleProfile.learned(found);
+    if (profile == null || VehicleProfile.forVin(_lastVin) != null) return;
+    _learned = profile;
+    _learnedKey = _modelKey(_lastVin);
+    final key = _learnedKey;
+    if (key == null) return; // no VIN: for this connection only
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, profile.encodeLearned());
+    } catch (_) {}
+  }
 
   /// Reads the driver's earlier choice once; safe to call repeatedly.
   Future<void> loadChosenProfile() async {
@@ -318,7 +468,9 @@ class OBDService {
       const <ModuleScanResult>[],
     );
     OBDLog.instance.pin(title, [
-      wmi == null || VehicleProfile.forVin(vin) == null
+      profile.id == 'learned'
+          ? 'maker "${wmi ?? '?'}" → addresses found by a sweep of this model'
+          : wmi == null || VehicleProfile.forVin(vin) == null
           ? 'profile ${profile.id}, chosen by the driver'
           : 'maker "$wmi" → profile ${profile.id}',
       if (results.isEmpty) 'no module could be addressed',
@@ -327,6 +479,38 @@ class OBDService {
             '${r.wasRead ? ' (${r.dtcs.length} codes)' : ''}',
     ]);
     return results;
+  }
+
+  /// Everything one module says about itself ([OBDAdapter.inspectModule]),
+  /// for the car with this [vin] (or the maker the driver chose). Pins a
+  /// summary in the log. Null when the maker has no address for [module].
+  Future<ModuleReport?> inspectModule(
+    String? vin,
+    VehicleModule module,
+  ) async {
+    // One entry per module: the airbag's check on BMW also reads the
+    // crash sensor, and that must not overwrite the airbag's entry.
+    final title = 'Module deep check: ${module.name}';
+    if (!_initialized) return null;
+    final profile = profileFor(vin);
+    if (profile == null || !profile.modules.containsKey(module)) {
+      OBDLog.instance.pin(title, [
+        'skipped: no ${module.name} address for this maker',
+      ]);
+      return null;
+    }
+    final report = await _withPollingPaused<ModuleReport?>(
+      () => _adapter.inspectModule(profile, module),
+      null,
+    );
+    OBDLog.instance.pin(title, [
+      'profile ${profile.id}, ${module.name}',
+      if (report == null)
+        'the adapter could not address modules'
+      else
+        ...report.toText().split('\n'),
+    ]);
+    return report;
   }
 
   /// Sweeps the car for diagnostic modules ([OBDAdapter.discoverModules])
@@ -350,6 +534,7 @@ class OBDService {
       if (found.isEmpty) 'no module answered 3E 00 at 0x700–0x7FF or 18DAxxF1',
       for (final m in found) m.summary,
     ]);
+    await _learnFrom(found);
     return found;
   }
 

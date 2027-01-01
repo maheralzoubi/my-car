@@ -9,6 +9,7 @@ import '../core/constants/app_strings.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/theme/app_theme.dart';
 import '../modules/home/home_module.dart';
+import '../modules/home/presentation/pages/aiMechanicScreen/ai_bubble.dart';
 import '../modules/home/presentation/pages/diagnosticCodesScreen/code_detail_screen.dart';
 import '../modules/home/presentation/pages/diagnosticCodesScreen/solution_screen.dart';
 import '../modules/home/presentation/pages/dtc_lookup_page.dart';
@@ -18,6 +19,9 @@ import '../modules/home/presentation/pages/videoTutorialsScreen/video_player_scr
 import '../modules/home/presentation/pages/modeSelectionScreen/mode_selection_screen.dart';
 import '../modules/home/presentation/pages/liveGraphScreen/live_graph_screen.dart';
 import '../modules/home/presentation/pages/maintenanceScreen/maintenance_screen.dart';
+import '../modules/home/presentation/pages/batteryTestScreen/battery_test_screen.dart';
+import '../modules/home/presentation/pages/engineHealthScreen/engine_health_screen.dart';
+import '../modules/home/presentation/pages/prePurchaseScreen/pre_purchase_screen.dart';
 import '../modules/home/presentation/pages/settingsScreen/dash_cam_settings_screen.dart';
 import '../core/app_services.dart';
 import '../modules/roadside/presentation/bloc/roadside_bloc.dart';
@@ -46,6 +50,11 @@ class App extends StatelessWidget {
               child: MaterialApp(
                 title: AppStrings.appName,
                 debugShowCheckedModeBanner: false,
+                // The AI mechanic bubble floats over every screen.
+                navigatorKey: AiBubble.navigatorKey,
+                navigatorObservers: [AiBubble.observer],
+                builder: (context, child) =>
+                    AiBubble(child: child ?? const SizedBox.shrink()),
                 theme: AppTheme.dark,
                 themeMode: ThemeMode.dark,
                 locale: localeState.locale,
@@ -77,6 +86,9 @@ class App extends StatelessWidget {
                   AppRoutes.dashCamSettings: (_) => const DashCamSettingsScreen(),
                   AppRoutes.maintenance: (_) => const MaintenanceScreen(),
                   AppRoutes.liveGraph:   (_) => const LiveGraphScreen(),
+                  AppRoutes.batteryTest: (_) => const BatteryTestScreen(),
+                  AppRoutes.engineHealth: (_) => const EngineHealthScreen(),
+                  AppRoutes.prePurchase: (_) => const PrePurchaseScreen(),
                   AppRoutes.codeDetail: (context) {
                     final args = ModalRoute.of(context)?.settings.arguments
                         as Map<String, dynamic>?;

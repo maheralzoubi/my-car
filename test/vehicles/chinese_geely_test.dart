@@ -1361,6 +1361,14 @@ const _connectivityChannel =
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+/// After a silent standard handshake the car may be asked the two other
+/// ways it might talk (OBDonUDS PIDs, TesterPresent), and nothing else:
+/// both only read.
+void _expectOnlyReadProbes(Iterable<String> extra) => expect(
+  extra.where((c) => c.isNotEmpty && !c.startsWith('AT')).toSet(),
+  {'22F400', '3E00'},
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1982,7 +1990,9 @@ void main() {
       expect(e.reason, OBDFailureReason.noStandardObdData);
       expect(e.suggestsCloneAdapter, isFalse);
       expect(e.message, contains('electric'));
-      expect(cmds, [...handshake, 'ATRV']);
+      const asked = [...handshake, 'ATRV'];
+      expect(cmds.take(asked.length), asked);
+      _expectOnlyReadProbes(cmds.skip(asked.length));
       expect(disc, 1);
     });
 
@@ -2011,7 +2021,9 @@ void main() {
         ignitionOffReply: 'NO DATA',
       ));
       expect(e.reason, OBDFailureReason.noStandardObdData);
-      expect(cmds, handshake);
+      expect(cmds.take(handshake.length), handshake);
+      expect(cmds, isNot(contains('ATRV')));
+      _expectOnlyReadProbes(cmds.skip(handshake.length));
     });
 
     test('bus error on either attempt wins over a charging voltage: CAN '

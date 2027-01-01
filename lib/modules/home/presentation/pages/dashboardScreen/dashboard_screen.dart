@@ -16,6 +16,10 @@ import '../../../../../core/services/vin_decoder.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/theme/app_text_styles.dart';
 import '../../../../../core/ui_kit/ui_kit.dart';
+import '../aiMechanicScreen/module_chat.dart';
+import '../diagnosticCodesScreen/open_code_detail.dart';
+import '../moduleDetailScreen/module_detail_screen.dart';
+import 'all_faults_screen.dart';
 import 'obd_gauge.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -62,6 +66,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // 07, '~'-prefixed). The health card counts codes, not lit lamps.
   int _confirmedDtcs = 0;
   int _pendingDtcs = 0;
+
+  // The codes those two count, as the scan returned them ('~' = pending):
+  // what the fault line opens.
+  List<String> _engineCodes = const [];
 
   // Fault codes of the modules a standard scan can't reach (ABS, airbag…),
   // read per module once the VIN says whose addresses to use. A module
@@ -133,6 +141,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       } else if (connected) {
         // Same link: just make sure live polling is running.
         OBDService.instance.startPolling();
+        // A discovery sweep there may have found this car's modules.
+        if (_modules.isEmpty) _scanModules();
       }
       setState(() {});
     });
@@ -263,6 +273,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!mounted) return;
     setState(() => _modules = {});
     _scanModules();
+  }
+
+  /// The VIN was read but nothing is known about where this maker keeps
+  /// its modules. A discovery sweep of the car can find out — except on GM,
+  /// whose modules sit where the sweep must not go.
+  bool get _modulesUnknown =>
+      _vin != null &&
+      OBDService.instance.isInitialized &&
+      OBDService.instance.profileFor(_vin) == null &&
+      !VehicleProfile.isGmVin(_vin);
+
+  Widget _buildFindModulesCard() => _noticeCard(
+    key: const ValueKey('dash_find_modules'),
+    icon: Icons.travel_explore_rounded,
+    text: context.tr('modules_unknown'),
+    onTap: _openConnectionScreen,
+  );
+
+  Widget _noticeCard({
+    required Key key,
+    required IconData icon,
+    required String text,
+    VoidCallback? onTap,
+  }) {
+    const tone = KitTone.warn;
+    return KitCard(
+      key: key,
+      accent: tone.solid,
+      color: Color.alphaBlend(tone.soft, KitColors.card),
+      onTap: onTap,
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      child: Row(
+        children: [
+          Icon(icon, color: tone.color, size: 20.r),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Text(
+              text,
+              style: AppTextStyles.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tone.color,
+              ),
+            ),
+          ),
+          if (onTap != null)
+            Icon(Icons.chevron_right_rounded, color: tone.color, size: 20.r),
+        ],
+      ),
+    );
   }
 
   Widget _buildMakerCard() {
@@ -450,6 +509,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _scanningDtcs = false;
       _confirmedDtcs = codes.length - pendingCount;
       _pendingDtcs = pendingCount;
+      _engineCodes = rawCodes;
       warningLights = [
         // Check engine: MIL on or any confirmed P-code (see above).
         {'label': 'check_engine',
@@ -546,6 +606,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     'airbag': VehicleModule.airbag,
     'steering': VehicleModule.steering,
     'body': VehicleModule.body,
+    // The gearbox computer, where the code behind a bare P0700 lives.
+    'transmission': VehicleModule.transmission,
+  };
+
+  /// A second module whose codes also belong to a lamp: on BMW the central
+  /// crash sensor (ICM) keeps airbag faults of its own. Its codes show and
+  /// clear with the lamp's main module, and its deep check is read below
+  /// the main one's.
+  static const Map<String, VehicleModule> _lampExtraModules = {
+    'airbag': VehicleModule.crashSensor,
   };
 
   /// Codes read from modules (pending ones without their '~'), connected
@@ -629,12 +699,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             if (_vin != null) ...[
                               _buildVinCard(),
                               SizedBox(height: 12.h),
+                              if (_modulesUnknown) ...[
+                                _buildFindModulesCard(),
+                                SizedBox(height: 12.h),
+                              ],
                             ] else if (_vinMissing) ...[
                               _buildMakerCard(),
                               SizedBox(height: 12.h),
                             ],
                             if (MaintenanceService.instance.dueCount > 0) ...[
                               _buildMaintenanceAlert(),
+                              SizedBox(height: 12.h),
+                            ],
+                            if (!OBDService.instance.sharesStandardObd) ...[
+                              _noticeCard(
+                                key: const ValueKey('dash_modules_only'),
+                                icon: Icons.electric_car_rounded,
+                                text: context.tr('dash_modules_only'),
+                              ),
                               SizedBox(height: 12.h),
                             ],
                             _buildHealthCard(),
@@ -649,6 +731,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               _buildTripCard(),
                             ],
                             SizedBox(height: 24.h),
+                            _buildPrePurchaseCard(),
+                            SizedBox(height: 12.h),
+                            _buildEngineHealthCard(),
+                            SizedBox(height: 12.h),
                             _buildMaintenanceCard(),
                             SizedBox(height: 12.h),
                             _buildVideoTutorialsCard(),
@@ -1203,7 +1289,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// No fault list was read, from the engine or any module: a score would
+  /// call a car nobody has checked "excellent".
+  bool get _healthUnknown =>
+      OBDService.instance.dtcsUnread &&
+      !_modules.values.any((m) => m.wasRead);
+
   Widget _buildHealthConnected() {
+    if (_healthUnknown) {
+      return Column(
+        key: const ValueKey('dash_health_unknown'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          KitCaption(context.tr('dash_overall_health')),
+          SizedBox(height: 4.h),
+          Text(
+            context.tr('dash_health_unknown'),
+            style: AppTextStyles.label.copyWith(color: KitTone.warn.color),
+          ),
+        ],
+      );
+    }
     final score = _healthScore;
     final label = _healthLabel;
     final tone = _healthTone;
@@ -1263,15 +1369,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Every fault the health card counts, in one list: the engine's and
+  /// each module's. Each one opens its illustrated explanation.
+  void _openAllFaults() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/all-faults'),
+        builder: (_) => AllFaultsScreen(
+          engineCodes: _engineCodes,
+          moduleCodes: {
+            for (final e in _modules.entries)
+              if (e.value.dtcs.isNotEmpty) e.key: e.value.dtcs,
+          },
+          vin: _vin,
+          repository: _dtcRepo,
+        ),
+      ),
+    );
+  }
+
   Widget _buildFaultLine(int confirmed, int pending) {
     final tone = confirmed > 0 ? KitTone.orange : KitTone.warn;
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-      decoration: BoxDecoration(
+    return Semantics(
+      button: true,
+      hint: context.tr('faults_all_open_hint'),
+      child: Material(
         color: tone.soft,
         borderRadius: BorderRadius.circular(12.r),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('dash_fault_line'),
+          onTap: _openAllFaults,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+            child: _faultLineContent(confirmed, pending, tone),
+          ),
+        ),
       ),
-      child: Row(
+    );
+  }
+
+  Widget _faultLineContent(int confirmed, int pending, KitTone tone) {
+    return Row(
         children: [
           Icon(Icons.warning_amber_rounded, color: tone.color, size: 16.r),
           SizedBox(width: 8.w),
@@ -1301,8 +1440,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               tone: KitTone.warn,
             ),
           ],
+          SizedBox(width: 6.w),
+          Icon(Icons.chevron_right_rounded, color: tone.color, size: 18.r),
         ],
-      ),
     );
   }
 
@@ -1637,24 +1777,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildTimingTile(OBDLiveData d) {
     final deg = d.timingAdvanceDeg;
-    // Green: normal advance (> 0°). Yellow: light retard (-5 to 0°).
-    // Red: heavy knock retard (< -5°) — ECU protecting engine from damage.
-    final KitTone? status;
-    if (deg == null) {
-      status = null;
-    } else if (deg >= 0) {
-      status = KitTone.ok;
-    } else if (deg >= -5) {
-      status = KitTone.warn;
-    } else {
-      status = KitTone.crit;
-    }
+    // Shown as a plain number, never coloured. Retarded (negative) timing is
+    // normal on a healthy engine — cold-start catalyst heating, gear-shift
+    // torque cut, overrun — and generic OBD cannot tell it from knock, so a
+    // red or amber tile would accuse the engine or the fuel without proof.
     final prefix = deg != null && deg > 0 ? '+' : '';
     return _LiveTile(
       label: context.tr('timing'),
       value: deg != null ? '$prefix${deg.toStringAsFixed(1)}°' : '--',
       unsupported: d.isUnsupported(OBDReading.timingAdvance),
-      status: status,
     );
   }
 
@@ -1843,8 +1974,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // The lamp's own module, when it was read: its codes count like the
     // standard scan's, and an empty list is a real "OK".
     final module = connected ? _modules[_lampModules[label]] : null;
-    final moduleRead = module?.wasRead ?? false;
-    final moduleCodes = _moduleCodes(_lampModules[label]);
+    final extra = connected ? _modules[_lampExtraModules[label]] : null;
+    final moduleRead = (module?.wasRead ?? false) || (extra?.wasRead ?? false);
+    final moduleCodes = [
+      ..._moduleCodes(_lampModules[label]),
+      ..._moduleCodes(_lampExtraModules[label]),
+    ];
     final codes = <String>{...scanCodes, ...moduleCodes}.toList();
     final dtcActive = scanActive || moduleCodes.isNotEmpty;
     // Light activates from a DTC match OR from a live sensor threshold.
@@ -1885,6 +2020,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }),
       onTap: active && codes.isNotEmpty
           ? () => _showDtcBottomSheet(context, label, codes, state)
+          : _deepCheckable(label)
+          ? () => _openDeepCheck(label)
           : unreadable
           ? () => ScaffoldMessenger.of(context)
               ..hideCurrentSnackBar()
@@ -1989,9 +2126,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     repo: repo,
                     langCode: langCode,
                     isArabic: isArabic,
+                    // Engine codes on a lamp came from the standard scan,
+                    // not from the lamp's module.
+                    module: codes[i].startsWith('P')
+                        ? null
+                        : _lampModules[label],
+                    maker: OBDService.instance.profileFor(_vin)?.id,
                   ),
                 ),
               ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 8.h),
+                child: KitButton(
+                  label: ctx.tr('ask_ai_codes'),
+                  icon: Icons.auto_awesome_rounded,
+                  onPressed: () => openModuleChat(
+                    ctx,
+                    _vin,
+                    lampAiCodes(_lampModules[label], codes),
+                  ),
+                ),
+              ),
+              if (_deepCheckable(label))
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 8.h),
+                  child: KitButton(
+                    label: ctx.tr('deep_check'),
+                    icon: Icons.manage_search_rounded,
+                    variant: KitButtonVariant.ghost,
+                    onPressed: () => _openDeepCheck(label),
+                  ),
+                ),
               if (clearable != null)
                 Padding(
                   padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
@@ -2004,6 +2169,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// A lamp whose own module this car's maker has an address for, on a
+  /// live link: it can open the module's deep check.
+  bool _deepCheckable(String label) {
+    final module = _lampModules[label];
+    if (module == null || !OBDService.instance.isInitialized) return false;
+    return OBDService.instance.profileFor(_vin)?.modules.containsKey(module) ??
+        false;
+  }
+
+  void _openDeepCheck(String label) {
+    final module = _lampModules[label];
+    if (module == null) return;
+    final extra = _lampExtraModules[label];
+    final hasExtra =
+        extra != null &&
+        (OBDService.instance.profileFor(_vin)?.modules.containsKey(extra) ??
+            false);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ModuleDetailScreen(
+          module: module,
+          title: context.tr(label),
+          vin: _vin,
+          extraModules: [if (hasExtra) extra],
         ),
       ),
     );
@@ -2048,7 +2242,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final result = await OBDService.instance.clearModuleDtcs(_vin, module);
+    var result = await OBDService.instance.clearModuleDtcs(_vin, module);
+    // The lamp's second module (BMW's crash sensor) is cleared with it
+    // when it was read and holds codes; its failure is reported too.
+    final extra = _lampExtraModules[label];
+    if (result.ok &&
+        extra != null &&
+        (_modules[extra]?.wasRead ?? false) &&
+        (_modules[extra]?.dtcs.isNotEmpty ?? false)) {
+      result = await OBDService.instance.clearModuleDtcs(_vin, extra);
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -2170,6 +2373,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     title: context.tr('maintenance_tracker'),
     subtitle: context.tr('dash_maintenance_sub'),
     onTap: () => Navigator.pushNamed(context, AppRoutes.maintenance),
+  );
+
+  Widget _buildPrePurchaseCard() => _entryCard(
+    icon: Icons.fact_check_outlined,
+    tone: KitTone.orange,
+    title: context.tr('pp_open'),
+    subtitle: context.tr('pp_open_sub'),
+    onTap: () => Navigator.pushNamed(context, AppRoutes.prePurchase),
+  );
+
+  Widget _buildEngineHealthCard() => _entryCard(
+    icon: Icons.monitor_heart_outlined,
+    tone: KitTone.ok,
+    title: context.tr('eh_open'),
+    subtitle: context.tr('eh_open_sub'),
+    onTap: () => Navigator.pushNamed(context, AppRoutes.engineHealth),
   );
 
   Widget _buildVideoTutorialsCard() => _entryCard(
@@ -2439,12 +2658,20 @@ class _DtcDetailCard extends StatefulWidget {
     required this.repo,
     required this.langCode,
     required this.isArabic,
+    this.module,
+    this.maker,
   });
 
   final String code;
   final DtcRepository repo;
   final String langCode;
   final bool isArabic;
+
+  /// The module the code was read from, when it was not the standard scan.
+  final VehicleModule? module;
+
+  /// The car's maker (a `VehicleProfile.id`), when known.
+  final String? maker;
 
   @override
   State<_DtcDetailCard> createState() => _DtcDetailCardState();
@@ -2475,6 +2702,20 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
     });
   }
 
+  /// Whether the details screen can explain this code: a well-formed
+  /// trouble code, or any code whose module is known.
+  bool get _explainable => widget.module != null || hasCodeDetail(widget.code);
+
+  void _openExplanation() {
+    openCodeDetail(
+      context,
+      code: widget.code,
+      description: (widget.isArabic ? _arDesc : null) ?? _enDesc,
+      module: widget.module,
+      maker: widget.maker,
+    );
+  }
+
   void _openYoutube() {
     final query = Uri.encodeComponent('${widget.code} car fix how to');
     final url = Uri.parse('https://www.youtube.com/results?search_query=$query');
@@ -2483,7 +2724,12 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
 
   @override
   Widget build(BuildContext context) {
-    final en = _enDesc ?? context.tr('dtc_no_description');
+    // A maker's own numbering ("930A12") is in no public list: say what it
+    // is rather than "no description".
+    final makerCode = !RegExp(r'^[PCBU][0-9A-F]{4}').hasMatch(widget.code);
+    final en =
+        _enDesc ??
+        context.tr(makerCode ? 'dtc_maker_code' : 'dtc_no_description');
     final showAr = widget.isArabic && _arDesc != null && _arDesc != _enDesc;
     return Padding(
       padding: EdgeInsets.only(bottom: 12.h),
@@ -2570,6 +2816,27 @@ class _DtcDetailCardState extends State<_DtcDetailCard> {
                   fontWeight: FontWeight.w400,
                   height: 1.5,
                   color: showAr ? AppColors.textSecondary : AppColors.textLight,
+                ),
+              ),
+            ],
+            if (_explainable) ...[
+              SizedBox(height: 6.h),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: Key('lamp_explain_${widget.code}'),
+                  onPressed: _openExplanation,
+                  icon: Icon(Icons.image_search_outlined, size: 18.r),
+                  label: Text(context.tr('dtc_guide_open')),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.accentCyan,
+                    padding: EdgeInsets.symmetric(horizontal: 4.w),
+                    minimumSize: Size(0, 40.r),
+                    textStyle: AppTextStyles.label.copyWith(
+                      fontSize: 13.sp,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ],

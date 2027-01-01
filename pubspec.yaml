@@ -74,6 +74,16 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  pdf: ^3.12.0
+  # pdf 3.12 (the newest for Dart 3.11) caps archive below 4.1, but the
+  # image version pub then picks (4.11) needs a newer archive and does not
+  # compile. 4.5.4 works with archive 4.0.9. Lift once the SDK is >= 3.12.
+  image: 4.5.4
+  flutter_svg: ^2.3.4
+  # AI mechanic by voice: the microphone (6.x: 7 needs Dart 3.12), and the
+  # phone's own voices to read answers aloud.
+  record: ^6.2.1
+  flutter_tts: ^4.2.5
 
 dev_dependencies:
   flutter_test:
@@ -101,6 +111,8 @@ flutter:
     - assets/dtcmapping.json
     - assets/dtcmapping_ar.json
     - assets/sounds/
+    # Fault illustrations shown on the code details screen (drawn for this app).
+    - assets/dtc_guide/
 
   # IBM Plex Sans Arabic — covers Arabic and Latin. SIL OFL 1.1 (assets/fonts/OFL.txt).
   fonts:

@@ -35,4 +35,13 @@ abstract final class AppRoutes {
 
   // Live data graph
   static const String liveGraph = '/live-graph';
+
+  // Battery & alternator test
+  static const String batteryTest = '/battery-test';
+
+  // Engine health (misfire counters, fuel-trim test)
+  static const String engineHealth = '/engine-health';
+
+  // Pre-purchase check
+  static const String prePurchase = '/pre-purchase';
 }
